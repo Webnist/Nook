@@ -1,0 +1,97 @@
+# 検証記録
+
+検証日: 2026-11-18（ユーザーのJST日付）。対象: v1.0候補確認方式、開発ビルド0.1.0。公開・リリースはしていない。
+
+## 最終チェック
+
+| 検証 | 結果 | 範囲 |
+|---|---|---|
+| TypeScript `npm run typecheck` | PASS | アプリ・Worker・テストを含むstrict型チェック |
+| ESLint `npm run lint` | PASS | エラー・警告0 |
+| Vitest `npm test` | 64 PASS / 5 files | domain、repository、services、gesture、100件超の分割adapter |
+| Vite `npm run build` | PASS | Chrome 121 target、MV3のdist生成 |
+| Playwright `npm run test:e2e` | 9 PASS | 下記の実拡張シナリオ |
+| axe-core | 対象画面の検出違反0 | ライト/ダーク320px・候補画面、WCAG 2 A/AA・2.1 AA・2.2 AAタグ |
+| 本番依存 `npm audit --omit=dev` | 報告0件 | React / React DOM / Zod等 |
+| 開発依存を含む `npm audit` | high 12件 | 1つのpicomatch advisoryと依存経路への波及。未修正版。下記参照 |
+
+型・Lint・unit・buildは候補確認方式への変更後に一括で再実行。各Phaseの機能はテストグループで分けて検証した。各Phase完了直後に独立した全チェックを行ったという記録ではない。
+
+## ブラウザ検証の実体
+
+macOS上の **Google Chrome for Testing 147.0.7727.15** をPlaywright 1.65.1からheadlessで起動し、専用の一時永続プロファイルへ実際のdist拡張を読み込んだ。普段使っているChromeプロファイルは変更していない。終了後はテストプロファイルを削除。ページのルーティングはテストHTMLへ限定し、未保存inputを実際に入力した。
+
+1. Space CRUD・select同期・所属移動。Space切り替え前後で実ページの未保存inputが保持される。
+2. フォルダCRUD、実DOMのD&D、固定、保護。固定タブの閉鎖要求を拒否。
+3. 確認後のアーカイブ、URL復元、復元ボタン二重操作防止、横断検索。
+4. 横wheelは1ジェスチャー1切り替え、入力中は無効、selectと前後ボタンが同期。
+5. CDPでService Workerを停止し、メッセージで再起動。UUIDとSpace保持。
+6. 実Chromeウィンドウを追加してタブを移動。UUID保持、別ウィンドウのactiveタブの閉鎖拒否。
+7. 設定・JSON出力/追加import・狭幅・ライト/ダーク・axe検査。
+8. ブラウザプロセスを終了して同じテストプロファイルで再起動。Space/旧所属を保持し、新tabIdへ自動結合しない。復元されたタブがある場合は明示再関連付けも検証。
+9. アプリ時計を13時間進め、実タブ5件を候補に追加。全選択・個別解除・再全選択、1件を見送り、1件を固定。残り3件の確認画面を開いた後、Chrome側で1件をpin。確認後は**2件閉鎖、1件見送り**。見送りタブの未保存input保持、履歴2件の保存、結果件数の表示を確認。
+
+E2EではサイドパネルのHTMLをextension originのタブとして開いて検証した。**通常版Chromeのネイティブなサイドパネル枠・ツールバーactionをクリックする手動受入とは別**。実マシンのトラックパッド、指本数、VoiceOver、OSショートカット競合、200%拡大、長時間日常利用は未検証。合成wheelと実トラックパッドを同じ実績として扱わない。
+
+## 安全性の回帰テスト
+
+- 初期無効、12時間の直前/ちょうど、Space別期限、未知時刻の安全な初期化。
+- Chrome/app pin、全windowのactive、audible、protected、loading、内部/除外URL、確認後のURL変更。
+- 候補検出・アラーム相当のsyncはタブを一切閉じない。
+- pendingレコードの永続保存・readback成功がremoveより前。保存失敗/容量不足/readback不一致でremoveは0回。
+- close直前の保護再評価、同時確認、バッチ途中失敗、中断Worker再起動、未処理タブの保持。
+- 205件を100/100/5へ分割。途中失敗時に次チャンクを送信しない。
+- 破損backup復旧、未来schema拒否、旧schema移行、権限不足、機密URL除外とbackupからの削除。
+- tabId再利用、複数同URL、onReplaced、window移動、1000タブの再照合。
+
+## 再現手順
+
+```sh
+npm ci
+npm run check
+npx playwright install chromium
+npm run test:e2e
+```
+
+既存のChrome for Testingを使う場合は、その実行ファイルを環境変数 `CHROME_SPACES_BROWSER` へ指定する。通常版Chromeの任意プロファイルを渡さない。
+
+画面確認用の画像は `output/playwright/` に生成する。全画像は合成のテストデータであり、個人の閲覧履歴ではない。
+
+## 2026-11-28 追加修正
+
+通常の閉鎖で復旧候補が無制限に蓄積し、スキーマ上限20000件で保存不能になり得る問題を修正。個別に閉じたタブの記録削除、復旧候補への `detachedAt` 付与、保存日数・500件上限による整理を追加し、`tests/detached.test.ts` を追加した。`npm run check` を再実行し、型チェック・Lint・Vitest **71 PASS / 6 files**・buildすべて成功（Node 26.13.1）。実拡張E2E `npm run test:e2e` も **9 PASS**（Playwright同梱の Chrome for Testing 159.0.8154.6 / chromium v1255、headless）。再起動シナリオ（8）で、終了時のタブが復旧候補として残ることを確認。個別に閉じたタブの記録削除そのものはE2Eでは未検証（unitで検証）。
+
+## 未解消・公開前の確認
+
+- 上述したネイティブサイドパネル、macOS入力機器/VoiceOver/拡大、現行通常版Chromeでの手動受入。
+- 実時間の12時間放置、sleep復帰、長期負荷、実際の拡張更新。単体migration/Worker再起動の成功とは区別する。
+- URLだけでは再起動前後の同一作業を完全判定できない。手動再関連付けという既知の制約を維持。
+- storage保存とtabs.removeは原子的ではない。最後の再確認後にChrome外部状態が変わる競合窓をゼロにはできない。無人閉鎖は設定「候補を確認なしで自動アーカイブする」をオンにした場合のみ行う（既定オフ）。
+- picomatchの開発依存advisory対応。配布bundleにはpicomatchを含まない。開発時に未信頼のglob入力を渡さず、dev serverを外部公開しない。修正版公開後にlockfile更新と再検証。
+- Chrome Web Storeの画像・説明・プライバシー申告・実機受入を揃えた後に公開判断。今回はアップロード・申請・公開をしていない。
+
+作業場所は親のTools自体がGitリポジトリではなかったため、新規 `chrome-spaces/` のみ作成した。既存の他プロジェクトのコード・Git履歴は変更していない。
+
+## 2026-11-28 Arc風機能
+
+タブグループによるSpace切り替え、お気に入り、固定/今日の表示、自動アーカイブ（オプトイン）、Arc取り込みを追加。unit追加: `tests/groups.test.ts`、`tests/arc.test.ts`、`tests/auto-archive.test.ts`。E2E追加: タブグループの折りたたみ。テスト内の未使用変数によるLintエラー3件を修正後、`npm run check` で型チェック・Lint・Vitest **98 PASS / 9 files**・buildすべて成功（Node 26.13.1）。実拡張E2E `npm run test:e2e` **10 PASS**（Chrome for Testing 159.0.8154.6 / chromium v1255、headless）。ArcのStorableSidebar.jsonは公開ツール（ivnvxd/arc-export）の解析方法と合成データで検証しており、実ファイルでは未確認。
+
+## 2026-11-28 Arc風の見た目と右クリックメニュー
+
+サイドバーのSpace色付け、枠なしの行表示、下部のSpaceアイコン列、右クリック／「⋯」メニュー（`src/ui/ContextMenu.tsx`）を追加し、行ごとの展開式操作欄を廃止。E2Eは新しい操作経路（右クリック・⋯・メニュー項目）に更新し、メニューのキーボード操作（↑↓・Esc・フォーカス復帰）の確認を追加した。`npm run check` 成功（Vitest **98 PASS**）、`npm run test:e2e` **10 PASS**（axeのWCAG 2.2 AA検査を320px幅のライト・ダークで含む）。スクリーンショット（`output/playwright/panel-*-320.png`）で表示崩れがないことを目視確認。その後、Space名の選択欄の幅だけをCSSで調整（未再実行）。通常版Chromeでの右クリック、Shift+F10、実際の使用感は未確認。
+
+
+## 2026-11-28 Side Bar for Arc Users のバックアップ取り込み
+
+拡張機能「Side Bar for Arc Users」のバックアップJSON（version 1）を、Arcと同じ取り込み画面で自動判別して読み込めるようにした（`parseSidebarBackup` / `parseImportFile`）。形式は利用者の実ファイルの構造（値を伏せたもの）から確認し、テストは合成データで行った。`npm run check` 成功（Vitest **101 PASS**、取り込みテスト3件を含む）。実ファイルでの取り込み結果は未確認。
+
+## 2026-11-28 Space画像・分割ビュー・パネル開閉
+
+Spaceの画像（`src/ui/SpaceImage.tsx`）、Chromeの分割ビュー（右クリックメニュー、`split` / `unsplit` コマンド）、パネルを閉じるボタンと開閉ショートカット（Alt+Shift+S）を追加。独自ショートカット `toggle-panel` は通常版Chromeで効かなかったため、ツールバーアイコンと同じ `_execute_action` に置き換えた（`npm run check` 成功、105 PASS。利用者の通常版Chromeでショートカットによる開閉を確認済み）。unit追加: `tests/split-image.test.ts`。E2E追加: 分割ビューの作成と解除（`tabs.createSplit` がないChromeではskip）。`npm run check` 成功（Vitest **105 PASS / 10 files**）、`npm run test:e2e` **11 PASS**。分割ビューはChrome for Testing 159で実際に作成・解除され（skipではない）、両タブの未保存入力が残ることを確認。パネルを閉じる操作とショートカットはE2Eで扱えず（パネルをタブとして開いているため）、通常版Chromeで手動確認が必要。
+
+
+上部のSpace選択欄が最長のSpace名まで広がり右のボタンに重なる不具合をCSSで修正（ラベルをgridからblockへ）。利用者の通常版Chromeで解消を確認。
+
+## 2026-11-28 名前を Nook に変更・アイコン追加
+
+拡張機能名・パッケージ名・画面の表記を Nook に変更。バックアップJSONの形式名は `nook` で書き出し、旧名 `chrome-spaces` のファイルも読み込める（unit追加）。アイコン（`assets/icon.svg`、`scripts/icons.py` で16/32/48/128pxを生成）をmanifestに設定し、拡大表示で各サイズの見た目を確認。`npm run check` 成功（Vitest **106 PASS**）。E2Eは未再実行。

@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <!-- Nook: three Spaces as stacked, fanned cards. Source for public/icons/*.png (scripts/icons.sh). -->
+  <defs>
+    <linearGradient id="back" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#c3a2ff"/>
+      <stop offset="1" stop-color="#7b55e0"/>
+    </linearGradient>
+    <linearGradient id="mid" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#8cc2ff"/>
+      <stop offset="1" stop-color="#3a6be6"/>
+    </linearGradient>
+    <linearGradient id="front" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffc18f"/>
+      <stop offset="1" stop-color="#ff5c8a"/>
+    </linearGradient>
+  </defs>
+  <rect x="44" y="12" width="62" height="82" rx="15" fill="url(#back)" transform="rotate(16 75 53)"/>
+  <rect x="33" y="21" width="62" height="82" rx="15" fill="url(#mid)" stroke="#ffffff" stroke-width="4" transform="rotate(5 64 62)"/>
+  <rect x="21" y="32" width="62" height="82" rx="15" fill="url(#front)" stroke="#ffffff" stroke-width="4" transform="rotate(-7 52 73)"/>
+  <g fill="#ffffff" fill-opacity="0.92" transform="rotate(-7 52 73)">
+    <rect x="31" y="44" width="30" height="7" rx="3.5"/>
+    <rect x="31" y="57" width="20" height="7" rx="3.5" fill-opacity="0.7"/>
+  </g>
+</svg>

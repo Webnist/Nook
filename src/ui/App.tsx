@@ -1,0 +1,311 @@
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { send, watch, favicon, canSplit, closePanel } from '../adapters/chrome';
+import { isSplit } from '../services/tabs';
+import { SpaceIcon, SpaceImageField } from './SpaceImage';
+import type { Command } from '../domain/commands';
+import type { Snapshot, State, Space, Folder, Assignment, Settings, BrowserTab } from '../domain/model';
+import { defaults } from '../domain/model';
+import { archiveDecision, closeBlock, deadline } from '../services/archive';
+import { windowLabel } from './format';
+import { Candidates } from './Candidates';
+import { ArcImportPanel } from './ArcImport';
+import { SwipeGesture, gestureBlocked } from './gesture';
+import { ContextMenu, type MenuEntry, type MenuState } from './ContextMenu';
+import { Icon } from './Icon';
+
+type Editor = { kind: 'space'; value?: Space } | { kind: 'folder'; value?: Folder } | { kind: 'delete-space'; space: Space } | { kind: 'confirm'; title: string; text: string; command: Command } | { kind: 'settings' };
+type View = 'candidates' | 'tabs' | 'archive' | 'search' | 'recovery';
+const colors = { blue: '青', purple: '紫', green: '緑', orange: '橙', pink: '桃', grey: '灰' };
+const durations = [[0, '無効'], [1, '1時間'], [6, '6時間'], [12, '12時間'], [24, '24時間'], [168, '7日']] as const;
+const SEP: MenuEntry = { separator: true };
+const date = (time: number) => new Date(time).toLocaleString('ja-JP', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+function Modal({ title, children, close }: { title: string; children: ReactNode; close(): void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => { const d = ref.current!; d.showModal(); return () => d.close(); }, []);
+  return <dialog ref={ref} aria-labelledby="dialog-title" onCancel={close}><header className="dialog-header"><h2 id="dialog-title">{title}</h2><button type="button" onClick={close} aria-label="ダイアログを閉じる">×</button></header>{children}</dialog>;
+}
+function DurationOptions({ inherit = false }: { inherit?: boolean }) { return <>{inherit && <option value="inherit">共通設定を使用</option>}{durations.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</>; }
+/** Hidden field of SpaceImageField: 'keep' → leave as is, 'remove' → delete, otherwise the new data URL. */
+const imageValue = (v: FormDataEntryValue | null) => v === null || v === 'keep' ? undefined : v === 'remove' ? null : String(v);
+function formValues(e: FormEvent<HTMLFormElement>) { e.preventDefault(); return new FormData(e.currentTarget); }
+function download(value: string) {
+  const blob = new Blob([value], { type: 'application/json' }); const url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href = url; a.download = `nook-${new Date().toISOString().slice(0, 10)}.json`; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+export function App() {
+  const [snapshot, setSnapshot] = useState<Snapshot>();
+  const [error, setError] = useState('');
+  const [pending, setPending] = useState(0);
+  const [editor, setEditor] = useState<Editor>();
+  const [view, setView] = useState<View>('tabs');
+  const [query, setQuery] = useState('');
+  const [selected, setSelected] = useState<string[]>([]);
+  const [limit, setLimit] = useState(150);
+  const [now, setNow] = useState(Date.now());
+  const [announcement, setAnnouncement] = useState('');
+  const [operationNotice, setOperationNotice] = useState('');
+  const [menu, setMenu] = useState<MenuState>();
+  const shell = useRef<HTMLDivElement>(null);
+  const accept = useCallback((data: Snapshot | string) => {
+    if (typeof data !== 'string') setSnapshot(old => !old || data.state.updatedAt > old.state.updatedAt || (data.state.updatedAt === old.state.updatedAt && data.state.revision >= old.state.revision) ? data : old);
+  }, []);
+  const load = useCallback(() => { void send({ type: 'get' }).then(accept).catch(e => setError(e.message)); }, [accept]);
+  const run = useCallback(async (command: Command) => {
+    setPending(n => n + 1); setError(''); setOperationNotice('');
+    try { const result = await send(command); accept(result); setAnnouncement(typeof result === 'string' ? 'JSONを作成しました' : result.notice ?? '変更を保存しました'); if (typeof result !== 'string') setOperationNotice(result.notice ?? ''); return result; }
+    catch (e) { setError(e instanceof Error ? e.message : '操作に失敗しました'); return undefined; }
+    finally { setPending(n => n - 1); }
+  }, [accept]);
+  useEffect(() => {
+    load();
+    if (!globalThis.chrome?.runtime?.id) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const off = watch(() => { clearTimeout(timer); timer = setTimeout(load, 120); });
+    const clock = setInterval(() => setNow(Date.now()), 30_000);
+    return () => { off(); clearTimeout(timer); clearInterval(clock); };
+  }, [load]);
+  const threshold = snapshot?.state.settings.swipeThreshold ?? 120;
+  const loaded = snapshot !== undefined;
+  useEffect(() => {
+    const node = shell.current; if (!node) return;
+    const gesture = new SwipeGesture();
+    const listener = (event: WheelEvent) => {
+      const blocked = Boolean(editor) || Boolean(menu) || gestureBlocked(event.target) || gestureBlocked(document.activeElement) || event.ctrlKey;
+      const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? node.clientWidth : 1;
+      const delta = gesture.feed(event.deltaX * scale, event.deltaY * scale, event.timeStamp, threshold, blocked);
+      if (delta) { event.preventDefault(); void run({ type: 'step', delta }); }
+    };
+    node.addEventListener('wheel', listener, { passive: false });
+    return () => node.removeEventListener('wheel', listener);
+  }, [threshold, run, editor, menu, loaded]);
+  useEffect(() => { document.documentElement.dataset.theme = snapshot?.state.settings.theme ?? 'system'; }, [snapshot?.state.settings.theme]);
+  const spaceColor = snapshot?.state.spaces.find(x => x.id === snapshot.state.currentSpaceId)?.color;
+  useEffect(() => { if (spaceColor) document.documentElement.dataset.space = spaceColor; }, [spaceColor]);
+  const closeMenu = useCallback(() => {
+    setMenu(old => {
+      const o = old?.origin;
+      if (o?.isConnected) requestAnimationFrame(() => { if (!document.querySelector('dialog[open]')) (o.matches('button, select') ? o : o.querySelector<HTMLElement>('button, select'))?.focus(); });
+      return undefined;
+    });
+  }, []);
+  const close = () => setEditor(undefined);
+  const confirm = (title: string, text: string, command: Command) => setEditor({ kind: 'confirm', title, text, command });
+  if (!snapshot) return <main className="startup"><h1>Nook</h1><p>{error || 'タブを読み込んでいます…'}</p><button onClick={load}>再試行</button>{error && <button onClick={() => { if (window.confirm('保存データをすべて削除します。Chromeのタブは閉じません。続けますか？')) void run({ type: 'reset', confirmed: true }); }}>保存データをリセット</button>}</main>;
+  const { state: s, live } = snapshot;
+  const space = s.spaces.find(x => x.id === s.currentSpaceId)!;
+  const open = s.tabs.filter(t => t.tabId !== undefined && live.some(x => x.id === t.tabId));
+  const missing = s.tabs.filter(t => t.tabId === undefined);
+  const favoriteIds = new Set(s.favorites.map(f => f.tabUid));
+  const spaceTabs = open.filter(t => t.spaceId === space.id && !favoriteIds.has(t.id));
+  const pinnedIds = new Set(s.pins.map(p => p.tabUid));
+  const createdAt = (t: Assignment) => s.activity.find(a => a.tabUid === t.id)?.observedAt ?? 0;
+  const today = spaceTabs.filter(t => !t.folderId && !pinnedIds.has(t.id)).sort((a, b) => createdAt(b) - createdAt(a));
+  const matches = (title: string, url = '', spaceId = '', folderId = '') => `${title} ${url} ${s.spaces.find(x => x.id === spaceId)?.name ?? ''} ${s.folders.find(x => x.id === folderId)?.name ?? ''}`.toLowerCase().includes(query.toLowerCase().trim());
+  const busy = !!pending;
+  const exec = (c: Command) => () => { void run(c); };
+  const order = (kind: 'spaces' | 'folders' | 'tabs' | 'pins' | 'favorites', id: string) => <span className="order"><button type="button" disabled={busy} aria-label="上へ移動" title="上へ移動" onClick={exec({ type: 'reorder', kind, id, delta: -1 })}>↑</button><button type="button" disabled={busy} aria-label="下へ移動" title="下へ移動" onClick={exec({ type: 'reorder', kind, id, delta: 1 })}>↓</button></span>;
+  const drag = (kind: 'tabs' | 'pins', id: string) => (e: React.DragEvent) => { e.dataTransfer.setData('application/x-nook', JSON.stringify({ kind, id })); e.dataTransfer.effectAllowed = 'move'; };
+  const drop = (folderId?: string) => (e: React.DragEvent) => { e.preventDefault(); try { const data = JSON.parse(e.dataTransfer.getData('application/x-nook')); if ((data.kind === 'tabs' || data.kind === 'pins') && typeof data.id === 'string') void run({ type: 'move', kind: data.kind, id: data.id, spaceId: space.id, folderId }); } catch { setError('移動する項目を読み取れませんでした'); } };
+  const copy = (url: string) => { void navigator.clipboard.writeText(url).then(() => { setOperationNotice('URLをコピーしました'); setAnnouncement('URLをコピーしました'); }).catch(() => setError('URLをコピーできませんでした')); };
+  const switchTo = (id: string): Promise<Snapshot | string | undefined> => { setView('tabs'); setLimit(150); return id === space.id ? Promise.resolve(snapshot) : run({ type: 'switch', spaceId: id }); };
+  /** Opens a context menu at the pointer, or under the element when opened from a button or the keyboard. */
+  const openMenu = (title: string, items: () => MenuEntry[], notes?: () => string[]) => (e: React.MouseEvent<HTMLElement>) => {
+    if (e.type === 'contextmenu' && (e.target as HTMLElement).closest('input, textarea')) return;
+    e.preventDefault(); e.stopPropagation();
+    const el = e.currentTarget; const r = el.getBoundingClientRect();
+    const pointer = e.type === 'contextmenu' && (e.clientX !== 0 || e.clientY !== 0);
+    setMenu({ title, items: items(), notes: notes?.(), x: pointer ? e.clientX : r.left, y: pointer ? e.clientY : r.bottom, origin: el });
+  };
+  const sub = (label: string, children: MenuEntry[]): MenuEntry => ({ label, children, disabled: !children.length });
+  const moveTo = (kind: 'tabs' | 'pins', item: { id: string; spaceId: string; folderId?: string }): MenuEntry[] => [
+    sub('Spaceへ移動', s.spaces.filter(x => x.id !== item.spaceId).map(x => ({ label: `${x.icon} ${x.name}`, onSelect: exec({ type: 'move', kind, id: item.id, spaceId: x.id }) }))),
+    sub('フォルダへ移動', [
+      ...(item.folderId ? [{ label: 'フォルダから出す', onSelect: exec({ type: 'move', kind, id: item.id, spaceId: item.spaceId }) }] : []),
+      ...s.folders.filter(f => f.spaceId === item.spaceId && f.id !== item.folderId).map(f => ({ label: f.name, onSelect: exec({ type: 'move', kind, id: item.id, spaceId: item.spaceId, folderId: f.id }) })),
+    ]),
+  ];
+  const orderItems = (kind: 'spaces' | 'folders' | 'tabs' | 'pins' | 'favorites', id: string, [up, down] = ['上へ移動', '下へ移動']): MenuEntry[] => [
+    { label: up, onSelect: exec({ type: 'reorder', kind, id, delta: -1 }) },
+    { label: down, onSelect: exec({ type: 'reorder', kind, id, delta: 1 }) },
+  ];
+  const spaceItems = (x: Space): MenuEntry[] => [
+    ...(x.id !== space.id ? [{ label: 'このSpaceに切り替え', onSelect: () => void switchTo(x.id) }] : []),
+    { label: '新しいタブ', onSelect: () => { void switchTo(x.id).then(r => { if (r) void run({ type: 'new-tab', spaceId: x.id }); }); } },
+    { label: 'Spaceを編集…', onSelect: () => setEditor({ kind: 'space', value: x }) },
+    ...orderItems('spaces', x.id, ['左へ移動', '右へ移動']),
+    SEP,
+    { label: '新しいSpace…', onSelect: () => setEditor({ kind: 'space' }) },
+    { label: 'Spaceを削除…', danger: true, disabled: s.spaces.length < 2, onSelect: () => setEditor({ kind: 'delete-space', space: x }) },
+  ];
+  const backgroundItems = (): MenuEntry[] => [
+    { label: '新しいタブ', onSelect: exec({ type: 'new-tab', spaceId: space.id }) },
+    { label: 'フォルダを作成…', onSelect: () => setEditor({ kind: 'folder' }) },
+    { label: '新しいSpace…', onSelect: () => setEditor({ kind: 'space' }) },
+    SEP,
+    { label: `アーカイブ候補を確認（${s.candidates.length}）`, onSelect: () => setView('candidates') },
+    { label: '設定…', onSelect: () => setEditor({ kind: 'settings' }) },
+  ];
+  const chromeRuntime = Boolean(globalThis.chrome?.runtime?.id);
+  const splitSupported = chromeRuntime && canSplit();
+  /** Tabs of the same Space that Chrome can pair with this one (not split yet, same pinned state). */
+  const pairable = (t: Assignment, actual: BrowserTab): MenuEntry[] => open.filter(x => x.spaceId === t.spaceId && x.id !== t.id && !favoriteIds.has(x.id)).flatMap(x => {
+    const other = live.find(y => y.id === x.tabId);
+    return other && !isSplit(other) && other.pinned === actual.pinned ? [{ label: x.title || x.url, onSelect: exec({ type: 'split', id: t.id, withId: x.id }) }] : [];
+  }).slice(0, 40);
+  const icon = (url: string) => url ? <img src={favicon(url)} alt="" width="16" height="16" /> : <span className="blank-icon" aria-hidden="true" />;
+  const tabRow = (t: Assignment) => {
+    const actual = live.find(x => x.id === t.tabId)!;
+    const block = closeBlock(s, t, actual);
+    const due = deadline(s, t);
+    const decision = archiveDecision(s, t, actual, now);
+    const split = isSplit(actual);
+    const where = `${actual.active ? '使用中 · ' : ''}${windowLabel(live, actual.windowId)}${t.protected ? ' · 保護中' : ''}${split ? ' · 分割ビュー' : ''}`;
+    const lastUsed = `最終利用 ${date(s.activity.find(a => a.tabUid === t.id)?.lastActiveAt ?? now)}`;
+    const status = block ? `${block} · 整理対象外` : decision.due ? (s.settings.autoArchive ? '期限到来 · 次回の確認で自動アーカイブ' : '期限到来 · 確認待ち（自動では閉じません）') : due ? `整理候補まで ${Math.max(1, Math.ceil((due - now) / 3600000))}時間` : '自動整理は無効';
+    const archiveIt = () => confirm('タブをアーカイブ', 'URLを保存してこのタブを閉じます。フォーム入力・未保存の編集・スクロール位置は復元できません。保存が必要な作業を終えたことを確認してください。', { type: 'archive', id: t.id, expectedUrl: t.url, confirmed: true });
+    const items = (): MenuEntry[] => [
+      { label: '固定する', disabled: !t.url, onSelect: exec({ type: 'pin', id: t.id }) },
+      { label: 'お気に入りに追加', disabled: !t.url || s.favorites.length >= 100, onSelect: exec({ type: 'favorite', id: t.id }) },
+      { label: t.protected ? '保護を解除' : '保護する', onSelect: exec({ type: 'protect', id: t.id, value: !t.protected }) },
+      ...(splitSupported ? [split ? { label: '分割ビューを解除', onSelect: exec({ type: 'unsplit', id: t.id }) } : sub('分割ビューで並べる', pairable(t, actual))] : []),
+      SEP, ...moveTo('tabs', t), ...orderItems('tabs', t.id), SEP,
+      { label: 'URLをコピー', disabled: !t.url, onSelect: () => copy(t.url) },
+      { label: 'アーカイブして閉じる…', danger: true, disabled: !!block, onSelect: archiveIt },
+    ];
+    const showMenu = openMenu(t.title, items, () => [where, lastUsed, status]);
+    return <li key={t.id} className={`tab-card row ${actual.active ? 'is-active' : ''}`} draggable onDragStart={drag('tabs', t.id)} onContextMenu={showMenu} title={`${t.title}\n${lastUsed}\n${status}`}>
+      <button className="tab-main" onClick={exec({ type: 'activate', id: t.id })} disabled={busy}>{icon(t.url)}<span className="row-title">{t.title}</span><span className="sr-only"> · {where}</span>{split && <span className="row-badge" aria-hidden="true" title="分割ビュー">◫</span>}{t.protected && <span className="row-badge" aria-hidden="true">🔒</span>}</button>
+      <button className="row-tool" aria-label={`${t.title}の操作`} title="操作" onClick={showMenu}><Icon name="more" /></button>
+      <button className="row-tool" aria-label={`${t.title}をアーカイブして閉じる`} title={block ? `${block}のため閉じられません` : 'アーカイブして閉じる'} disabled={busy || !!block} onClick={archiveIt}><Icon name="close" /></button>
+    </li>;
+  };
+  const pinRow = (p: State['pins'][number]) => {
+    const bound = open.find(t => t.id === p.tabUid);
+    const active = bound !== undefined && live.some(x => x.id === bound.tabId && x.active);
+    const items = (): MenuEntry[] => [
+      { label: bound ? 'タブを表示' : 'URLから開く', onSelect: exec({ type: 'open-pin', id: p.id }) },
+      SEP, ...moveTo('pins', p), ...orderItems('pins', p.id), SEP,
+      { label: 'URLをコピー', onSelect: () => copy(p.url) },
+      { label: '固定を解除', danger: true, onSelect: exec({ type: 'unpin', id: p.id }) },
+    ];
+    const showMenu = openMenu(p.title, items, () => [bound ? '固定 · 開いています' : '固定 · 閉じています', p.url]);
+    return <li className={`pin-card row ${active ? 'is-active' : ''} ${bound ? '' : 'is-closed'}`} key={p.id} draggable onDragStart={drag('pins', p.id)} onContextMenu={showMenu} title={`${p.title}\n${p.url}`}>
+      <button className="tab-main" disabled={busy} onClick={exec({ type: 'open-pin', id: p.id })}>{icon(p.url)}<span className="row-title">{p.title}</span><span className="sr-only"> · 固定 · {bound ? '開いています' : 'URLから開く'}</span></button>
+      <button className="row-tool" aria-label={`${p.title}の操作`} title="操作" onClick={showMenu}><Icon name="more" /></button>
+    </li>;
+  };
+  const folderSection = (f: Folder) => {
+    const tabs = spaceTabs.filter(t => t.folderId === f.id && !pinnedIds.has(t.id));
+    const pins = s.pins.filter(p => p.folderId === f.id);
+    const items = (): MenuEntry[] => [
+      { label: f.collapsed ? '展開する' : '折りたたむ', onSelect: exec({ type: 'folder-save', ...f, collapsed: !f.collapsed }) },
+      { label: 'フォルダを編集…', onSelect: () => setEditor({ kind: 'folder', value: f }) },
+      ...orderItems('folders', f.id), SEP,
+      { label: 'フォルダを削除…', danger: true, onSelect: () => confirm('コレクションを削除', '内容はSpace直下へ移します。タブは閉じません。', { type: 'folder-delete', id: f.id }) },
+    ];
+    const showMenu = openMenu(f.name, items);
+    return <section className={`folder accent-${f.color}`} key={f.id} onDragOver={e => e.preventDefault()} onDrop={drop(f.id)} aria-label={f.name}>
+      <div className="folder-heading row" onContextMenu={showMenu}>
+        <button className="tab-main" aria-expanded={!f.collapsed} onClick={exec({ type: 'folder-save', ...f, collapsed: !f.collapsed })}><span className="caret" aria-hidden="true">{f.collapsed ? '▸' : '▾'}</span><span className="folder-icon" aria-hidden="true">{f.kind === 'folder' ? '▧' : '◉'}</span><span className="row-title">{f.name}</span><span className="count">{tabs.length + pins.length}</span></button>
+        <button className="row-tool" aria-label={`${f.name}の操作`} title="操作" onClick={showMenu}><Icon name="more" /></button>
+      </div>
+      {!f.collapsed && <ul className="cards rows folder-items">{pins.map(pinRow)}{tabs.slice(0, limit).map(tabRow)}{!pins.length && !tabs.length && <li className="folder-empty">ここへドラッグ</li>}</ul>}
+    </section>;
+  };
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
+    const d = formValues(e); let c: Command | undefined;
+    if (editor?.kind === 'space') c = { type: 'space-save', id: editor.value?.id, name: String(d.get('name')), icon: String(d.get('icon')), image: imageValue(d.get('image')), color: d.get('color') as Space['color'], archiveHours: d.get('hours') === 'inherit' ? null : Number(d.get('hours')) as Space['archiveHours'] };
+    if (editor?.kind === 'folder') c = { type: 'folder-save', id: editor.value?.id, spaceId: space.id, name: String(d.get('name')), color: d.get('color') as Folder['color'], kind: d.get('kind') as Folder['kind'], collapsed: editor.value?.collapsed ?? false };
+    if (editor?.kind === 'delete-space') c = { type: 'space-delete', id: editor.space.id, target: String(d.get('target')) };
+    if (c && await run(c)) close();
+  };
+  const back = <button className="back-link" onClick={() => { setView('tabs'); setLimit(150); }}>‹ {space.icon} {space.name}に戻る</button>;
+  return <div ref={shell} className={`app accent-${space.color}`}>
+    <header className="app-header" onContextMenu={openMenu(space.name, () => spaceItems(space))}>
+      <h1 className="sr-only">Nook</h1>
+      {space.image && <span className="space-badge" aria-hidden="true"><SpaceIcon space={space} /></span>}
+      <label className="space-select"><span className="sr-only">現在のSpace</span><select value={space.id} disabled={busy} onChange={e => void switchTo(e.target.value)}>{s.spaces.map(x => <option key={x.id} value={x.id}>{x.image ? x.name : `${x.icon} ${x.name}`}</option>)}</select></label>
+      <button className="icon-button" aria-label="Spaceの操作" title="Spaceの操作" onClick={openMenu(space.name, () => spaceItems(space))}><Icon name="more" /></button>
+      <button className="icon-button" aria-label="検索" title="すべてのSpaceを検索" aria-current={view === 'search' ? 'page' : undefined} onClick={() => { setView('search'); setLimit(150); }}><Icon name="search" /></button>
+      <button className="icon-button" aria-label="設定を開く" title="設定" onClick={() => setEditor({ kind: 'settings' })}><Icon name="settings" /></button>
+      {chromeRuntime && <button className="icon-button" aria-label="パネルを閉じる" title="パネルを閉じる（ツールバーのアイコンか Alt+Shift+S で再表示）" onClick={() => void closePanel()}><Icon name="sidebar" /></button>}
+    </header>
+    {s.favorites.length > 0 && <section className="favorites" aria-labelledby="favorites-title"><h2 id="favorites-title" className="sr-only">お気に入り</h2>
+      <ul className="favorite-grid">{s.favorites.map(f => {
+        const bound = open.find(t => t.id === f.tabUid);
+        const active = bound !== undefined && live.some(x => x.id === bound.tabId && x.active);
+        const items = (): MenuEntry[] => [
+          { label: bound ? 'タブを表示' : '開く', onSelect: exec({ type: 'open-favorite', id: f.id }) },
+          SEP, ...orderItems('favorites', f.id, ['左へ移動', '右へ移動']), SEP,
+          { label: 'URLをコピー', onSelect: () => copy(f.url) },
+          { label: 'お気に入りから外す', danger: true, onSelect: exec({ type: 'unfavorite', id: f.id }) },
+        ];
+        return <li key={f.id}><button className={`favorite ${bound ? 'is-open' : ''} ${active ? 'is-active' : ''}`} title={`${f.title}\n右クリックで操作`} aria-label={`${f.title}（お気に入り）を開く`} disabled={busy} onClick={exec({ type: 'open-favorite', id: f.id })} onContextMenu={openMenu(f.title, items, () => [f.url])}><img src={favicon(f.url)} alt="" width="20" height="20" /></button></li>;
+      })}</ul>
+    </section>}
+    {snapshot.warning && <p className="warning" role="status">{snapshot.warning}</p>}
+    {error && <p className="error" role="alert">{error}<button onClick={load}>再読込</button></p>}
+    <span className="sr-only" role="status">{announcement} {space.name}</span>
+    <main aria-busy={busy} onContextMenu={view === 'tabs' ? openMenu(space.name, backgroundItems) : undefined}>
+      {operationNotice && <p className="notice" role="status">{operationNotice}</p>}
+      {view !== 'tabs' && back}
+      {view === 'candidates' && <Candidates snapshot={snapshot} now={now} pending={busy} run={run} confirm={confirm} />}
+      {view === 'tabs' && <>
+        {(s.candidates.length > 0 || s.settings.detectionEnabled) && <button className="review-banner" onClick={() => setView('candidates')}>アーカイブ候補を確認 <span className="count">{s.candidates.length}</span></button>}
+        <section aria-labelledby="pinned-title"><div className="section-heading"><h2 id="pinned-title">固定</h2><button className="icon-button small" aria-label="フォルダを作成" title="フォルダを作成" onClick={() => setEditor({ kind: 'folder' })}><Icon name="plus" /></button></div>
+          <ul className="cards rows">{s.pins.filter(p => p.spaceId === space.id && !p.folderId).map(pinRow)}</ul>
+          {s.folders.filter(f => f.spaceId === space.id).map(folderSection)}
+          {!s.pins.some(p => p.spaceId === space.id) && !s.folders.some(f => f.spaceId === space.id) && <p className="empty">タブを右クリックして「固定する」。<br />いつも使うページをここに置けます。</p>}
+        </section>
+        <hr className="today-divider" />
+        <section aria-labelledby="tabs-title" onDragOver={e => e.preventDefault()} onDrop={drop()}><div className="section-heading"><h2 id="tabs-title">今日 <span className="count">{today.length}</span></h2></div>
+          <button className="new-tab-row" disabled={busy} onClick={exec({ type: 'new-tab', spaceId: space.id })}><Icon name="plus" />新しいタブ</button>
+          <ul className="cards rows">{today.slice(0, limit).map(tabRow)}</ul>
+          {today.length > limit && <button className="more-link" onClick={() => setLimit(limit + 150)}>さらに150件表示</button>}
+        </section>
+        {missing.length > 0 && <button className="recovery-link" onClick={() => setView('recovery')}>復旧候補 {missing.length}件を確認</button>}
+      </>}
+      {(view === 'archive' || view === 'recovery') && <div className="segmented" role="group" aria-label="履歴の種類"><button aria-pressed={view === 'archive'} onClick={() => { setView('archive'); setLimit(150); }}>アーカイブ履歴</button><button aria-pressed={view === 'recovery'} onClick={() => { setView('recovery'); setLimit(150); }}>復旧候補 <span className="count">{missing.length}</span></button></div>}
+      {(view === 'archive' || view === 'search') && <>
+        <h2>{view === 'archive' ? 'アーカイブ' : 'すべてのSpaceを検索'}</h2><label className="search-label">検索<input type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="タイトル、URL、Space、グループ" /></label>
+        {view === 'search' && <><h3>Space・グループ</h3><ul className="search-results">{s.spaces.filter(x => matches(x.name)).map(x => <li key={x.id}><button onClick={() => void switchTo(x.id)}>{x.icon} {x.name}</button></li>)}{s.folders.filter(f => matches(f.name, '', f.spaceId)).map(f => <li key={f.id}><button onClick={() => void switchTo(f.spaceId)}>{f.name} · {s.spaces.find(x => x.id === f.spaceId)?.name}</button></li>)}</ul><h3>開いているタブ</h3><ul className="cards">{open.filter(t => matches(t.title, t.url, t.spaceId, t.folderId)).slice(0, limit).map(t => <li key={t.id}><button className="search-result" onClick={() => { void run({ type: 'switch', spaceId: t.spaceId }).then(() => run({ type: 'activate', id: t.id })); }}><strong>{t.title}</strong><small>{s.spaces.find(x => x.id === t.spaceId)?.name}</small></button></li>)}</ul><h3>固定</h3><ul className="cards">{s.pins.filter(p => matches(p.title, p.url, p.spaceId, p.folderId)).slice(0, limit).map(p => <li key={p.id}><button className="search-result" onClick={() => { void run({ type: 'switch', spaceId: p.spaceId }).then(() => run({ type: 'open-pin', id: p.id })); }}>{p.title} · {s.spaces.find(x => x.id === p.spaceId)?.name}</button></li>)}</ul></>}
+        <h3>保存したURL <span className="count">{s.archive.length}</span></h3><p className="hint">復元はURLを開き直します。入力内容や画面の状態は戻りません。</p>
+        <div className="row-actions"><button disabled={busy || !selected.length} onClick={() => { void run({ type: 'restore', ids: selected }).then(result => { if (result) setSelected([]); }); }}>選択を復元（{selected.length}）</button><button disabled={busy || !selected.length} onClick={() => confirm('選択履歴を削除', '選択した復元用URLを削除します。', { type: 'archive-delete', ids: selected })}>選択を削除</button><button disabled={!s.archive.length || busy} onClick={() => confirm('全履歴を削除', 'すべてのアーカイブ履歴を削除します。開いているタブは閉じません。', { type: 'archive-delete', ids: s.archive.map(a => a.id) })}>全件削除</button></div>
+        <ul className="cards">{s.archive.filter(a => matches(a.title, a.url, a.spaceId, a.folderId)).slice(0, limit).map(a => <li key={a.id} className="archive-card"><label className="check"><input type="checkbox" checked={selected.includes(a.id)} onChange={e => setSelected(e.target.checked ? [...selected, a.id] : selected.filter(id => id !== a.id))} /><strong>{a.title}</strong></label><p className="url">{a.url}</p><small>{date(a.archivedAt)} · {{ pending: '処理中', closed: '閉鎖済み', uncertain: '結果不明・実際のタブを確認', restoring: '復元中', restored: '復元済み', failed: '閉鎖中止' }[a.status]}</small><div className="row-actions"><button disabled={busy || a.status !== 'closed'} onClick={() => void run({ type: 'restore', ids: [a.id] })}>復元</button><button onClick={() => void switchTo(a.spaceId)}>元のSpace</button>{['pending', 'uncertain', 'restoring'].includes(a.status) && <button onClick={() => confirm('閉鎖結果を確認', '同じ作業のタブが開いていないことを確認しましたか？閉鎖済みとして登録すると、URLの復元が可能になります。', { type: 'archive-resolve', id: a.id, confirmed: true })}>閉鎖済みと確認…</button>}<button onClick={() => confirm('履歴を削除', 'この復元用URLを削除します。', { type: 'archive-delete', ids: [a.id] })}>削除</button></div></li>)}</ul>{s.archive.length === 0 && <p className="empty">アーカイブはまだありません。</p>}<button onClick={() => setLimit(limit + 150)}>表示件数を増やす</button>
+      </>}
+      {view === 'recovery' && <><h2>復旧候補</h2><p className="hint">再起動などで関連付けを確定できなかった記録です。同じURLでも自動で統合しません。元の作業と対応するタブを選んでください。自分で閉じたタブは含みません。記録は履歴の保存日数を過ぎるか500件を超えると古い順に削除されます。</p><ul className="cards">{missing.slice(0, limit).map(t => <li key={t.id} className="archive-card"><h3>{t.title}</h3><p className="url">{t.url}</p><small>元のSpace: {s.spaces.find(x => x.id === t.spaceId)?.name}</small><form onSubmit={e => { const d = formValues(e); confirm('タブを再関連付け', '選択したタブを元のSpace・フォルダへ移し、この記録に関連付けます。URL一致だけで同一作業とは判断できません。', { type: 'relink', oldId: t.id, liveId: String(d.get('liveId')) }); }}><label>対応する開いたタブ<select name="liveId" required defaultValue=""><option value="" disabled>タブを選択</option>{open.map(x => <option key={x.id} value={x.id}>{x.title}（{windowLabel(live, x.windowId)}）</option>)}</select></label><button type="submit" disabled={busy}>関連付ける</button></form><button onClick={() => confirm('復旧記録を削除', 'この記録だけを削除します。固定URLと開いているタブは残ります。', { type: 'forget', id: t.id })}>記録を削除</button></li>)}</ul>{missing.length > limit && <button onClick={() => setLimit(limit + 150)}>さらに表示</button>}</>}
+    </main>
+    <footer className="space-bar">
+      <button className="icon-button" aria-label="アーカイブ" title="アーカイブと復旧" aria-current={view === 'archive' || view === 'recovery' ? 'page' : undefined} onClick={() => { setView('archive'); setLimit(150); }}><Icon name="archive" /></button>
+      <nav aria-label="Space一覧"><ul>{s.spaces.map(x => <li key={x.id}><button className={`space-dot accent-${x.color}`} aria-label={`${x.name}へ切り替え`} aria-current={x.id === space.id ? 'true' : undefined} title={`${x.name}\n右クリックで操作`} disabled={busy} onClick={() => void switchTo(x.id)} onContextMenu={openMenu(x.name, () => spaceItems(x))}><SpaceIcon space={x} /></button></li>)}</ul></nav>
+      <button className="icon-button" aria-label="新しいSpace" title="新しいSpace" onClick={() => setEditor({ kind: 'space' })}><Icon name="plus" /></button>
+    </footer>
+    {menu && <ContextMenu menu={menu} close={closeMenu} />}
+    {editor && <Modal close={close} title={editor.kind === 'space' ? (editor.value ? 'Spaceを編集' : 'Spaceを作成') : editor.kind === 'folder' ? (editor.value ? 'コレクションを編集' : 'コレクションを作成') : editor.kind === 'delete-space' ? 'Spaceを削除' : editor.kind === 'confirm' ? editor.title : '設定'}>
+      {error && <p role="alert" className="error">{error}</p>}
+      {(editor.kind === 'space' || editor.kind === 'folder') && <form onSubmit={submit}><label>名前<input name="name" required maxLength={80} defaultValue={editor.value?.name ?? ''} /></label><label>色<select name="color" defaultValue={editor.value?.color ?? 'blue'}>{Object.entries(colors).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>{editor.kind === 'space' ? <><label>アイコン（文字・絵文字）<input name="icon" maxLength={8} defaultValue={editor.value?.icon ?? '◈'} /></label><SpaceImageField initial={editor.value?.image} /><label>このSpaceの整理期限<select name="hours" defaultValue={editor.value?.archiveHours ?? 'inherit'}><DurationOptions inherit /></select></label>{editor.value && <>{order('spaces', editor.value.id)}<button type="button" className="danger" disabled={s.spaces.length < 2} onClick={() => setEditor({ kind: 'delete-space', space: editor.value! })}>Spaceを削除…</button></>}</> : <><label>種類<select name="kind" defaultValue={editor.value?.kind ?? 'folder'}><option value="folder">論理フォルダ</option><option value="group">論理グループ</option></select></label><p className="hint">Chrome標準タブグループとは別の整理機能です。</p>{editor.value && <>{order('folders', editor.value.id)}<button type="button" className="danger" onClick={() => confirm('コレクションを削除', '内容はSpace直下へ移します。タブは閉じません。', { type: 'folder-delete', id: editor.value!.id })}>削除…</button></>}</>}<button className="primary" type="submit" disabled={busy}>保存</button></form>}
+      {editor.kind === 'delete-space' && <form onSubmit={submit}><p>「{editor.space.name}」のタブ・固定・コレクション・履歴を移動します。タブは閉じません。</p><label>移動先Space<select name="target" required>{s.spaces.filter(x => x.id !== editor.space.id).map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label><button className="danger" disabled={busy}>移動してSpaceを削除</button></form>}
+      {editor.kind === 'confirm' && <><p>{editor.text}</p><div className="row-actions"><button onClick={close}>キャンセル</button><button className="danger" disabled={busy} onClick={() => { void run(editor.command).then(result => { if (result) { close(); setSelected([]); } }); }}>確認して実行</button></div></>}
+      {editor.kind === 'settings' && <SettingsPanel settings={s.settings} run={run} pending={busy} confirm={confirm} close={close} />}
+    </Modal>}
+  </div>;
+}
+function SettingsPanel({ settings, run, pending, confirm, close }: { settings: Settings; run(c: Command): Promise<Snapshot | string | undefined>; pending: boolean; confirm(title: string, text: string, command: Command): void; close(): void }) {
+  const [archiveExport, setArchiveExport] = useState(false);
+  const [importText, setImportText] = useState('');
+  const [fileError, setFileError] = useState('');
+  return <>
+    <form onSubmit={e => { const d = formValues(e); const value = { detectionEnabled: d.get('enabled') === 'on', archiveHours: Number(d.get('hours')) as Settings['archiveHours'], retentionDays: Number(d.get('retention')), maxArchive: Number(d.get('max')), excludedHosts: String(d.get('excluded')).split(/\s+/).map(x => x.trim()).filter(Boolean), theme: d.get('theme') as Settings['theme'], swipeThreshold: Number(d.get('swipe')), hideOtherSpaces: d.get('hide') === 'on', autoArchive: d.get('auto') === 'on' }; void run({ type: 'settings', value }).then(result => { if (result) close(); }); }}>
+      <label className="check"><input type="checkbox" name="hide" defaultChecked={settings.hideOtherSpaces} />他のSpaceのタブを隠す（タブグループで折りたたむ）</label><p className="hint">操作中のウィンドウで、Spaceごとにタブグループを作って切り替えます。自分で作ったタブグループ・Chromeのピン留め・お気に入りには触れません。無効にするとグループを解除します。</p>
+      <label className="check"><input type="checkbox" name="enabled" defaultChecked={settings.detectionEnabled} />自動整理の候補検出を有効にする</label><p className="notice">期限を過ぎたタブを候補一覧に追加します。下の自動アーカイブを有効にしない限り、確認なしでは閉じません。</p>
+      <label className="check"><input type="checkbox" name="auto" defaultChecked={settings.autoArchive} />候補を確認なしで自動アーカイブする</label><p className="warning">有効にすると、期限を過ぎたタブを確認なしでURLを保存して閉じます。フォーム入力や編集中の内容は失われ、復元できません。使用中・固定・お気に入り・音声再生中・保護中・読み込み中のタブは閉じません。候補検出が有効なときだけ動作します。</p>
+      <label>共通の整理期限<select name="hours" defaultValue={settings.archiveHours}><DurationOptions /></select></label><label>履歴の保存日数<input name="retention" type="number" min={1} max={365} required defaultValue={settings.retentionDays} /></label><label>履歴の上限件数<input name="max" type="number" min={1} max={5000} required defaultValue={settings.maxArchive} /></label>
+      <label>保存除外ホスト（1行1件）<textarea name="excluded" defaultValue={settings.excludedHosts.join('\n')} placeholder="private.example.com" /></label><p className="hint">サブドメインも除外。保存時に該当する固定・履歴・保存URLを削除します。URL内の機密情報を完全には自動判定できません。</p>
+      <label>配色<select name="theme" defaultValue={settings.theme}><option value="system">システムに合わせる</option><option value="light">ライト</option><option value="dark">ダーク</option></select></label><label>スワイプ閾値（小さいほど敏感）<input name="swipe" type="number" min={60} max={300} required defaultValue={settings.swipeThreshold} /></label><p className="hint">ショートカット: Alt/Option + Shift + ← / →。Chromeの拡張機能ショートカット設定で変更できます。</p><button className="primary" disabled={pending}>設定を保存</button>
+    </form><hr /><h3>バックアップと移行</h3><p className="hint">JSONは暗号化されません。固定URLや履歴に機密情報が含まれる場合があります。</p><label className="check"><input type="checkbox" checked={archiveExport} onChange={e => setArchiveExport(e.target.checked)} />アーカイブ履歴も出力する</label><button disabled={pending} onClick={() => { void run({ type: 'export', includeArchive: archiveExport }).then(v => { if (typeof v === 'string') download(v); }); }}>JSONをエクスポート</button>
+    <label>JSONを読み込む<input type="file" accept=".json,application/json" onChange={e => { const file = e.target.files?.[0]; setImportText(''); setFileError(''); if (!file) return; if (file.size > 4_000_000) { setFileError('ファイルは4MB以下にしてください'); return; } void file.text().then(setImportText).catch(() => setFileError('ファイルを読み込めません')); }} /></label>{fileError && <p className="error" role="alert">{fileError}</p>}<button disabled={pending || !importText} onClick={() => confirm('JSONをインポート', 'Space・コレクション・固定・お気に入りを新しいIDで追加します。共通設定を読み込み、自動整理と自動アーカイブは無効にします。既存の除外ホストとタブを隠す設定は維持します。', { type: 'import', json: importText })}>内容を追加して設定を読み込む…</button>
+    <hr /><ArcImportPanel settings={settings} pending={pending} confirm={confirm} />
+    <hr /><h3>データの削除</h3><p className="hint">Chromeのタブは閉じません。保存したSpace・固定・履歴とバックアップを初期化し、開いているタブをホームへ再登録します。完全に保存をやめるには、拡張機能をアンインストールしてください。</p><button className="danger" disabled={pending} onClick={() => confirm('保存データを初期化', '元に戻せません。必要なJSONを先に保存してください。開いているタブはホームへ再登録されます。', { type: 'reset', confirmed: true })}>保存データを初期化…</button><p className="hint">初期値: {defaults.archiveHours}時間 / {defaults.retentionDays}日 / {defaults.maxArchive}件。Nook 0.1.0・開発中。</p>
+  </>;
+}

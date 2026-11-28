@@ -1,0 +1,60 @@
+{
+  "manifest_version": 3,
+  "name": "Nook",
+  "version": "0.1.0",
+  "description": "Spaceごとにタブを整理する、ローカル専用のサイドパネル。",
+  "minimum_chrome_version": "121",
+  "permissions": [
+    "sidePanel",
+    "storage",
+    "tabs",
+    "tabGroups",
+    "alarms",
+    "favicon"
+  ],
+  "incognito": "not_allowed",
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "action": {
+    "default_title": "Nookを開く",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png"
+    }
+  },
+  "commands": {
+    "previous-space": {
+      "suggested_key": {
+        "default": "Alt+Shift+Left"
+      },
+      "description": "前のSpace"
+    },
+    "next-space": {
+      "suggested_key": {
+        "default": "Alt+Shift+Right"
+      },
+      "description": "次のSpace"
+    },
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Alt+Shift+S"
+      },
+      "description": "パネルを開く・閉じる"
+    }
+  },
+  "content_security_policy": {
+    "extension_pages": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"
+  },
+  "short_name": "Nook",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  }
+}
