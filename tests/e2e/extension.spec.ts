@@ -318,3 +318,21 @@ test('keyboard: Ctrl+digit switches Spaces, / searches and Enter opens the first
   await panel.keyboard.press('?'); await expect(panel.getByRole('dialog')).toContainText('キーボードショートカット');
   await panel.keyboard.press('Escape'); await page.close();
 });
+test('archive history filters by Space and reason, groups by day and restores a day at once', async () => {
+  const { page, tab } = await createFixture();
+  await command({ type: 'archive', id: tab.id, expectedUrl: tab.url, confirmed: true });
+  await expect.poll(() => page.isClosed()).toBe(true);
+  await addSpace('履歴用');
+  await panel.getByRole('button', { name: 'アーカイブ', exact: true }).click();
+  await expect(panel.locator('.archive-card')).toHaveCount(0);
+  await panel.getByRole('button', { name: 'すべてのSpace' }).click();
+  const today = panel.getByRole('region', { name: '今日のアーカイブ' });
+  await expect(today.locator('.archive-card')).toHaveCount(1); await expect(today).toContainText('手動');
+  await panel.getByRole('combobox', { name: '種類' }).selectOption('expired');
+  await expect(panel.locator('.archive-card')).toHaveCount(0);
+  await panel.getByRole('combobox', { name: '種類' }).selectOption('all');
+  await today.getByRole('button', { name: /まとめて復元/ }).click();
+  await expect.poll(async () => (await snapshot()).state.tabs.some(t => t.url === tab.url && t.tabId !== undefined)).toBe(true);
+  await expect(today).toContainText('復元済み');
+  await context.pages().find(p => p.url() === tab.url)?.close();
+});

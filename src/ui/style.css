@@ -179,3 +179,11 @@ code { font-size: 11px; overflow-wrap: anywhere; }
 .shortcuts > div { display: grid; grid-template-columns: minmax(0, 11em) 1fr; gap: 10px; align-items: baseline; }
 .shortcuts dt, .shortcuts dd { margin: 0; font-size: 13px; }
 kbd { font: inherit; font-size: 12px; padding: 1px 6px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px; background: var(--surface); }
+.archive-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+.archive-filters .segmented { flex: 1; min-width: 200px; margin: 0; }
+.inline-select { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 12px; }
+.inline-select select { width: auto; min-height: 32px; padding: 3px 6px; }
+.archive-day h3 { margin: 0; font-size: 12px; color: var(--muted); }
+.archive-day .section-heading > button { font-size: 12px; min-height: 30px; padding: 2px 8px; }
+.reason { display: inline-block; padding: 0 5px; border-radius: 5px; font-size: 11px; background: var(--tint); color: var(--ink); }
+.reason-expired { background: color-mix(in srgb, var(--collection) 22%, var(--surface)); }

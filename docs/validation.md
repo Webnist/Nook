@@ -107,3 +107,7 @@ Spaceの画像（`src/ui/SpaceImage.tsx`）、Chromeの分割ビュー（右ク�
 ## 2026-11-28 キーボード操作
 
 パネル内のショートカット（`src/ui/keys.ts`）、検索欄のEnter/Esc、ショートカット一覧（`?`）を追加。入力中は修飾キー付きのみ有効。unit追加（keys.test.ts）、E2E追加。初回E2Eで Ctrl+1 直後の Ctrl+9 が無視された：切り替え結果がパネルに届く前に、表示中のSpaceと同じとみなして処理を省いていたため。Space切り替えは毎回workerへ送るよう修正。`npm run check` 成功（Vitest **117 PASS**）、`npm run test:e2e` **14 PASS**。
+
+## 2026-11-28 アーカイブ履歴をSpace・日付ごとに表示
+
+アーカイブ画面に、Space（今のSpace／すべて）と種類（自動／手動）の絞り込み、日付ごとのまとまり、日付単位の「まとめて復元」（100件まで）を追加。E2E追加。`npm run check` 成功（Vitest **117 PASS**）、`npm run test:e2e` **15 PASS**。
