@@ -175,3 +175,7 @@ code { font-size: 11px; overflow-wrap: anywhere; }
 .row[draggable='true'], .favorite[draggable='true'], .space-dot[draggable='true'] { -webkit-user-drag: element; }
 .row-tool.is-shown { opacity: 1; }
 .drift-badge { color: var(--accent); font-size: 11px; }
+.shortcuts { margin: 0 0 12px; display: grid; gap: 6px; }
+.shortcuts > div { display: grid; grid-template-columns: minmax(0, 11em) 1fr; gap: 10px; align-items: baseline; }
+.shortcuts dt, .shortcuts dd { margin: 0; font-size: 13px; }
+kbd { font: inherit; font-size: 12px; padding: 1px 6px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px; background: var(--surface); }

@@ -300,3 +300,21 @@ test('a pinned tab that wandered away returns to its pinned URL in the same tab'
   expect((await snapshot()).state.tabs.find(t => t.id === tab.id)?.tabId).toBe(tab.tabId);
   await page.close();
 });
+test('keyboard: Ctrl+digit switches Spaces, / searches and Enter opens the first hit', async () => {
+  const { page, tab } = await createFixture(); await page.evaluate(() => { document.title = 'キー操作の資料'; });
+  await expect.poll(async () => (await snapshot()).state.tabs.some(t => t.title === 'キー操作の資料')).toBe(true);
+  const home = (await snapshot()).state.currentSpaceId; await addSpace('キー操作');
+  const work = (await snapshot()).state.currentSpaceId;
+  await panel.locator('body').click({ position: { x: 5, y: 5 } });
+  await panel.keyboard.press('Control+1'); await expect.poll(async () => (await snapshot()).state.currentSpaceId).toBe(home);
+  await panel.keyboard.press('Control+9'); await expect.poll(async () => (await snapshot()).state.currentSpaceId).toBe(work);
+  await panel.keyboard.press('/');
+  const search = panel.getByRole('searchbox', { name: '検索' }); await expect(search).toBeFocused();
+  await search.fill('キー操作の資料'); await search.press('Enter');
+  await expect.poll(async () => (await snapshot()).state.currentSpaceId).toBe(home);
+  await expect.poll(() => panel.evaluate(async id => (await chrome.tabs.get(id)).active, tab.tabId!)).toBe(true);
+  await panel.bringToFront(); await search.press('Escape'); await search.press('Escape');
+  await expect(panel.getByRole('heading', { name: '固定', exact: true })).toBeVisible();
+  await panel.keyboard.press('?'); await expect(panel.getByRole('dialog')).toContainText('キーボードショートカット');
+  await panel.keyboard.press('Escape'); await page.close();
+});

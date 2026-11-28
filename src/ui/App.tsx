@@ -12,8 +12,9 @@ import { ArcImportPanel } from './ArcImport';
 import { SwipeGesture, gestureBlocked } from './gesture';
 import { ContextMenu, type MenuEntry, type MenuState } from './ContextMenu';
 import { Icon } from './Icon';
+import { keyAction, spaceIndex, SHORTCUTS } from './keys';
 
-type Editor = { kind: 'space'; value?: Space } | { kind: 'folder'; value?: Folder } | { kind: 'delete-space'; space: Space } | { kind: 'confirm'; title: string; text: string; command: Command } | { kind: 'settings' };
+type Editor = { kind: 'space'; value?: Space } | { kind: 'folder'; value?: Folder } | { kind: 'delete-space'; space: Space } | { kind: 'confirm'; title: string; text: string; command: Command } | { kind: 'settings' } | { kind: 'help' };
 /** What is being dragged inside the panel. */
 type Drag = { kind: 'tabs' | 'pins' | 'folders' | 'favorites' | 'spaces'; id: string };
 /** The kind travels in the MIME type: only types (not data) are readable during dragover. */
@@ -54,6 +55,14 @@ export function App() {
   const [dragging, setDragging] = useState<Drag>();
   const [hint, setHint] = useState<{ id: string; after: boolean }>();
   const shell = useRef<HTMLDivElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+  /** Replaced on every render so the single window listener always sees the current state. */
+  const keyHandler = useRef<(e: KeyboardEvent) => void>(undefined);
+  useEffect(() => {
+    const listener = (e: KeyboardEvent) => keyHandler.current?.(e);
+    window.addEventListener('keydown', listener);
+    return () => window.removeEventListener('keydown', listener);
+  }, []);
   const accept = useCallback((data: Snapshot | string) => {
     if (typeof data !== 'string') setSnapshot(old => !old || data.state.updatedAt > old.state.updatedAt || (data.state.updatedAt === old.state.updatedAt && data.state.revision >= old.state.revision) ? data : old);
   }, []);
@@ -155,7 +164,9 @@ export function App() {
   /** Today is shown newest first; appending there means "below the oldest row", i.e. before it in storage. */
   const intoToday = zone({ accepts: d => d.kind === 'tabs', act: d => { const last = today[Math.min(today.length, limit) - 1]; return last?.id === d.id ? undefined : { type: 'place', kind: 'tabs', id: d.id, spaceId: space.id, targetId: last?.id, after: false }; } });
   const copy = (url: string) => { void navigator.clipboard.writeText(url).then(() => { setOperationNotice('URLをコピーしました'); setAnnouncement('URLをコピーしました'); }).catch(() => setError('URLをコピーできませんでした')); };
-  const switchTo = (id: string): Promise<Snapshot | string | undefined> => { setView('tabs'); setLimit(150); return id === space.id ? Promise.resolve(snapshot) : run({ type: 'switch', spaceId: id }); };
+  // Always ask the worker: the panel may still show the previous Space while an earlier switch is in flight
+  // (fast key presses), and switching to the current Space is a harmless no-op there.
+  const switchTo = (id: string): Promise<Snapshot | string | undefined> => { setView('tabs'); setLimit(150); return run({ type: 'switch', spaceId: id }); };
   /** Opens a context menu at the pointer, or under the element when opened from a button or the keyboard. */
   const openMenu = (title: string, items: () => MenuEntry[], notes?: () => string[]) => (e: React.MouseEvent<HTMLElement>) => {
     if (e.type === 'contextmenu' && (e.target as HTMLElement).closest('input, textarea')) return;
@@ -193,6 +204,7 @@ export function App() {
     SEP,
     { label: `アーカイブ候補を確認（${s.candidates.length}）`, onSelect: () => setView('candidates') },
     { label: '設定…', onSelect: () => setEditor({ kind: 'settings' }) },
+    { label: 'キーボードショートカット', onSelect: () => setEditor({ kind: 'help' }) },
   ];
   const chromeRuntime = Boolean(globalThis.chrome?.runtime?.id);
   const splitSupported = chromeRuntime && canSplit();
@@ -275,6 +287,34 @@ export function App() {
     if (editor?.kind === 'delete-space') c = { type: 'space-delete', id: editor.space.id, target: String(d.get('target')) };
     if (c && await run(c)) close();
   };
+  const focusSearch = () => { setView('search'); setLimit(150); requestAnimationFrame(() => { searchInput.current?.focus(); searchInput.current?.select(); }); };
+  /** Enter opens the first hit (open tab, then pin, then Space); Esc clears, then goes back. */
+  const searchKeys = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.nativeEvent.isComposing) return;
+    if (e.key === 'Escape') { e.preventDefault(); if (query) setQuery(''); else { setView('tabs'); setLimit(150); } return; }
+    if (e.key !== 'Enter' || view !== 'search' || !query.trim()) return;
+    e.preventDefault();
+    const t = open.find(x => matches(x.title, x.url, x.spaceId, x.folderId));
+    if (t) { void run({ type: 'switch', spaceId: t.spaceId }).then(() => run({ type: 'activate', id: t.id })); return; }
+    const p = s.pins.find(x => matches(x.title, x.url, x.spaceId, x.folderId));
+    if (p) { void run({ type: 'switch', spaceId: p.spaceId }).then(() => run({ type: 'open-pin', id: p.id })); return; }
+    const sp = s.spaces.find(x => matches(x.name)); if (sp) void switchTo(sp.id);
+  };
+  keyHandler.current = e => {
+    if (editor || menu || e.defaultPrevented || e.isComposing) return;
+    const focused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const a = keyAction(e, Boolean(focused?.closest('input, textarea, select, [contenteditable="true"]')));
+    if (!a) return;
+    if (a.type === 'space') { const i = spaceIndex(s.spaces.length, a.index); if (i === undefined) return; e.preventDefault(); void switchTo(s.spaces[i].id); }
+    else if (a.type === 'search') { e.preventDefault(); focusSearch(); }
+    else if (a.type === 'new-tab') { e.preventDefault(); void run({ type: 'new-tab', spaceId: space.id }); }
+    else if (a.type === 'help') { e.preventDefault(); setEditor({ kind: 'help' }); }
+    else {
+      const rows = [...(shell.current?.querySelectorAll<HTMLElement>('main .row .tab-main, main .new-tab-row') ?? [])];
+      const i = focused ? rows.indexOf(focused) : -1; if (i < 0) return;
+      e.preventDefault(); rows[Math.max(0, Math.min(rows.length - 1, i + a.delta))].focus();
+    }
+  };
   const back = <button className="back-link" onClick={() => { setView('tabs'); setLimit(150); }}>‹ {space.icon} {space.name}に戻る</button>;
   return <div ref={shell} className={`app accent-${space.color}`}>
     <header className="app-header" onContextMenu={openMenu(space.name, () => spaceItems(space))}>
@@ -282,7 +322,7 @@ export function App() {
       {space.image && <span className="space-badge" aria-hidden="true"><SpaceIcon space={space} /></span>}
       <label className="space-select"><span className="sr-only">現在のSpace</span><select value={space.id} disabled={busy} onChange={e => void switchTo(e.target.value)}>{s.spaces.map(x => <option key={x.id} value={x.id}>{x.image ? x.name : `${x.icon} ${x.name}`}</option>)}</select></label>
       <button className="icon-button" aria-label="Spaceの操作" title="Spaceの操作" onClick={openMenu(space.name, () => spaceItems(space))}><Icon name="more" /></button>
-      <button className="icon-button" aria-label="検索" title="すべてのSpaceを検索" aria-current={view === 'search' ? 'page' : undefined} onClick={() => { setView('search'); setLimit(150); }}><Icon name="search" /></button>
+      <button className="icon-button" aria-label="検索" title="すべてのSpaceを検索（/ または ⌘K）" aria-current={view === 'search' ? 'page' : undefined} onClick={focusSearch}><Icon name="search" /></button>
       <button className="icon-button" aria-label="設定を開く" title="設定" onClick={() => setEditor({ kind: 'settings' })}><Icon name="settings" /></button>
       {chromeRuntime && <button className="icon-button" aria-label="パネルを閉じる" title="パネルを閉じる（ツールバーのアイコンか Alt+Shift+S で再表示）" onClick={() => void closePanel()}><Icon name="sidebar" /></button>}
     </header>
@@ -324,7 +364,7 @@ export function App() {
       </>}
       {(view === 'archive' || view === 'recovery') && <div className="segmented" role="group" aria-label="履歴の種類"><button aria-pressed={view === 'archive'} onClick={() => { setView('archive'); setLimit(150); }}>アーカイブ履歴</button><button aria-pressed={view === 'recovery'} onClick={() => { setView('recovery'); setLimit(150); }}>復旧候補 <span className="count">{missing.length}</span></button></div>}
       {(view === 'archive' || view === 'search') && <>
-        <h2>{view === 'archive' ? 'アーカイブ' : 'すべてのSpaceを検索'}</h2><label className="search-label">検索<input type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="タイトル、URL、Space、グループ" /></label>
+        <h2>{view === 'archive' ? 'アーカイブ' : 'すべてのSpaceを検索'}</h2><label className="search-label">検索<input ref={searchInput} type="search" value={query} onChange={e => setQuery(e.target.value)} onKeyDown={searchKeys} placeholder={view === 'search' ? 'タイトル、URL、Space（Enterで開く）' : 'タイトル、URL、Space、グループ'} /></label>
         {view === 'search' && <><h3>Space・グループ</h3><ul className="search-results">{s.spaces.filter(x => matches(x.name)).map(x => <li key={x.id}><button onClick={() => void switchTo(x.id)}>{x.icon} {x.name}</button></li>)}{s.folders.filter(f => matches(f.name, '', f.spaceId)).map(f => <li key={f.id}><button onClick={() => void switchTo(f.spaceId)}>{f.name} · {s.spaces.find(x => x.id === f.spaceId)?.name}</button></li>)}</ul><h3>開いているタブ</h3><ul className="cards">{open.filter(t => matches(t.title, t.url, t.spaceId, t.folderId)).slice(0, limit).map(t => <li key={t.id}><button className="search-result" onClick={() => { void run({ type: 'switch', spaceId: t.spaceId }).then(() => run({ type: 'activate', id: t.id })); }}><strong>{t.title}</strong><small>{s.spaces.find(x => x.id === t.spaceId)?.name}</small></button></li>)}</ul><h3>固定</h3><ul className="cards">{s.pins.filter(p => matches(p.title, p.url, p.spaceId, p.folderId)).slice(0, limit).map(p => <li key={p.id}><button className="search-result" onClick={() => { void run({ type: 'switch', spaceId: p.spaceId }).then(() => run({ type: 'open-pin', id: p.id })); }}>{p.title} · {s.spaces.find(x => x.id === p.spaceId)?.name}</button></li>)}</ul></>}
         <h3>保存したURL <span className="count">{s.archive.length}</span></h3><p className="hint">復元はURLを開き直します。入力内容や画面の状態は戻りません。</p>
         <div className="row-actions"><button disabled={busy || !selected.length} onClick={() => { void run({ type: 'restore', ids: selected }).then(result => { if (result) setSelected([]); }); }}>選択を復元（{selected.length}）</button><button disabled={busy || !selected.length} onClick={() => confirm('選択履歴を削除', '選択した復元用URLを削除します。', { type: 'archive-delete', ids: selected })}>選択を削除</button><button disabled={!s.archive.length || busy} onClick={() => confirm('全履歴を削除', 'すべてのアーカイブ履歴を削除します。開いているタブは閉じません。', { type: 'archive-delete', ids: s.archive.map(a => a.id) })}>全件削除</button></div>
@@ -338,11 +378,12 @@ export function App() {
       <button className="icon-button" aria-label="新しいSpace" title="新しいSpace" onClick={() => setEditor({ kind: 'space' })}><Icon name="plus" /></button>
     </footer>
     {menu && <ContextMenu menu={menu} close={closeMenu} />}
-    {editor && <Modal close={close} title={editor.kind === 'space' ? (editor.value ? 'Spaceを編集' : 'Spaceを作成') : editor.kind === 'folder' ? (editor.value ? 'コレクションを編集' : 'コレクションを作成') : editor.kind === 'delete-space' ? 'Spaceを削除' : editor.kind === 'confirm' ? editor.title : '設定'}>
+    {editor && <Modal close={close} title={editor.kind === 'space' ? (editor.value ? 'Spaceを編集' : 'Spaceを作成') : editor.kind === 'folder' ? (editor.value ? 'コレクションを編集' : 'コレクションを作成') : editor.kind === 'delete-space' ? 'Spaceを削除' : editor.kind === 'confirm' ? editor.title : editor.kind === 'help' ? 'キーボードショートカット' : '設定'}>
       {error && <p role="alert" className="error">{error}</p>}
       {(editor.kind === 'space' || editor.kind === 'folder') && <form onSubmit={submit}><label>名前<input name="name" required maxLength={80} defaultValue={editor.value?.name ?? ''} /></label><label>色<select name="color" defaultValue={editor.value?.color ?? 'blue'}>{Object.entries(colors).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>{editor.kind === 'space' ? <><label>アイコン（文字・絵文字）<input name="icon" maxLength={8} defaultValue={editor.value?.icon ?? '◈'} /></label><SpaceImageField initial={editor.value?.image} /><label>このSpaceの整理期限<select name="hours" defaultValue={editor.value?.archiveHours ?? 'inherit'}><DurationOptions inherit /></select></label>{editor.value && <>{order('spaces', editor.value.id)}<button type="button" className="danger" disabled={s.spaces.length < 2} onClick={() => setEditor({ kind: 'delete-space', space: editor.value! })}>Spaceを削除…</button></>}</> : <><label>種類<select name="kind" defaultValue={editor.value?.kind ?? 'folder'}><option value="folder">論理フォルダ</option><option value="group">論理グループ</option></select></label><p className="hint">Chrome標準タブグループとは別の整理機能です。</p>{editor.value && <>{order('folders', editor.value.id)}<button type="button" className="danger" onClick={() => confirm('コレクションを削除', '内容はSpace直下へ移します。タブは閉じません。', { type: 'folder-delete', id: editor.value!.id })}>削除…</button></>}</>}<button className="primary" type="submit" disabled={busy}>保存</button></form>}
       {editor.kind === 'delete-space' && <form onSubmit={submit}><p>「{editor.space.name}」のタブ・固定・コレクション・履歴を移動します。タブは閉じません。</p><label>移動先Space<select name="target" required>{s.spaces.filter(x => x.id !== editor.space.id).map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label><button className="danger" disabled={busy}>移動してSpaceを削除</button></form>}
       {editor.kind === 'confirm' && <><p>{editor.text}</p><div className="row-actions"><button onClick={close}>キャンセル</button><button className="danger" disabled={busy} onClick={() => { void run(editor.command).then(result => { if (result) { close(); setSelected([]); } }); }}>確認して実行</button></div></>}
+      {editor.kind === 'help' && <><dl className="shortcuts">{SHORTCUTS.map(([keys, what]) => <div key={keys}><dt><kbd>{keys}</kbd></dt><dd>{what}</dd></div>)}</dl><p className="hint">文字を入力中は、Ctrl・Alt・⌘付きのものだけが働きます。Chrome全体のショートカットは chrome://extensions/shortcuts で変更できます。</p></>}
       {editor.kind === 'settings' && <SettingsPanel settings={s.settings} run={run} pending={busy} confirm={confirm} close={close} />}
     </Modal>}
   </div>;

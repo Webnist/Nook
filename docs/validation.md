@@ -103,3 +103,7 @@ Spaceの画像（`src/ui/SpaceImage.tsx`）、Chromeの分割ビュー（右ク�
 ## 2026-11-28 固定タブを元のURLに戻す
 
 `pin-reset`（固定したURLを同じタブで読み込み直す）と `pin-update`（今のページで固定し直す）を追加し、固定から移動中のタブに ↗ と ↩ ボタンを表示（#以降の違いは無視）。unit追加（workspace.test.ts）、E2E追加（同じタブで固定URLに戻ること）。`npm run check` 成功（Vitest **113 PASS**）、`npm run test:e2e` **13 PASS**。
+
+## 2026-11-28 キーボード操作
+
+パネル内のショートカット（`src/ui/keys.ts`）、検索欄のEnter/Esc、ショートカット一覧（`?`）を追加。入力中は修飾キー付きのみ有効。unit追加（keys.test.ts）、E2E追加。初回E2Eで Ctrl+1 直後の Ctrl+9 が無視された：切り替え結果がパネルに届く前に、表示中のSpaceと同じとみなして処理を省いていたため。Space切り替えは毎回workerへ送るよう修正。`npm run check` 成功（Vitest **117 PASS**）、`npm run test:e2e` **14 PASS**。
