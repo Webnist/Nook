@@ -101,7 +101,7 @@ export function registerHandlers(handlers: {
     if (info.url || info.status || info.title || info.pinned !== undefined || info.audible !== undefined || info.discarded !== undefined) handlers.sync();
     else if (info.groupId !== undefined) handlers.grouped();
   });
-  chrome.tabs.onActivated.addListener(info => { handlers.active(info.tabId); handlers.sync(); });
+  chrome.tabs.onActivated.addListener(info => handlers.active(info.tabId));
   chrome.windows.onFocusChanged.addListener(handlers.sync);
   chrome.tabs.onAttached.addListener(handlers.sync);
   chrome.tabs.onDetached.addListener(handlers.sync);

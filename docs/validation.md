@@ -116,3 +116,7 @@ Spaceの画像（`src/ui/SpaceImage.tsx`）、Chromeの分割ビュー（右ク�
 
 クエリのキー名の部分一致から単語単位の判定へ変更（詳細は security.md）。unit追加（storage-security.test.ts：対象外にするキー23件、保存するキー13件、URL例5件）。`npm run check` 成功（Vitest **154 PASS**）、`npm run test:e2e` **15 PASS**。
 
+## 2026-11-28 同期処理の重複を解消
+
+タブの切り替え（onActivated）と新規タブ（onCreated）で、即時の同期と100ms後の同期が二重に走っていた。`src/services/scheduler.ts` に同期の予約を一本化し、短時間のイベントは最も早い予定時刻で1回にまとめ、実行中に来た要求は終了後に1回だけ再実行する（同時実行しない）。unit追加（scheduler.test.ts）。`npm run check` 成功（Vitest **158 PASS**）、`npm run test:e2e` **15 PASS**。
+
