@@ -152,3 +152,7 @@ E2E テストを初めて実行するときは、先に `npx playwright install 
 設計資料: [仕様](docs/spec.md) / [構成](docs/architecture.md) / [データモデル](docs/data-model.md) / [計画](docs/roadmap.md) / [セキュリティ](docs/security.md) / [テスト計画](docs/test-plan.md) / [検証記録](docs/validation.md)
 
 技術: React 19・TypeScript・Zod・Vite・Manifest V3
+
+## ライセンス
+
+[MIT](LICENSE)
