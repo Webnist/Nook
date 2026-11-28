@@ -6,7 +6,7 @@ export const MAX_DETACHED = 500;
 export interface Browser {
   list(): Promise<BrowserTab[]>;
   get(id: number): Promise<BrowserTab>;
-  create(url?: string, windowId?: number): Promise<BrowserTab>;
+  create(url?: string, windowId?: number, active?: boolean): Promise<BrowserTab>;
   activate(id: number): Promise<void>;
   /** Loads url in an existing tab (used to return a pinned tab to its pinned URL). */
   navigate(id: number, url: string): Promise<void>;
@@ -65,7 +65,8 @@ export function reconcile(s: State, live: BrowserTab[], epoch: string, now: numb
     if (t.sessionEpoch !== epoch || t.tabId === undefined || !seen.has(t.tabId)) { delete t.tabId; delete t.sessionEpoch; delete t.windowId; }
     if (restarting.has(t)) t.restoreUntil = now + RESTORE_WINDOW;
     else if (t.restoreUntil !== undefined && (t.tabId !== undefined || t.restoreUntil < now)) delete t.restoreUntil;
-    if (t.tabId === undefined) t.detachedAt ??= now; else delete t.detachedAt;
+    // A parked record (its Space was closed on purpose) is not lost, so it never becomes a recovery candidate.
+    if (t.tabId === undefined) { if (t.parkedAt === undefined) t.detachedAt ??= now; } else delete t.detachedAt;
   }
   const assigned = new Map(s.tabs.filter(t => t.tabId !== undefined).map(t => [t.tabId, t]));
   if (previous.length) for (const [id, t] of rebindRestored(previous, eligible.filter(tab => !assigned.has(tab.id) && storableUrl(tab.url, s.settings)), epoch, at)) assigned.set(id, t);
@@ -96,7 +97,7 @@ export function forgetClosed(s: State, closed: ReadonlySet<number>, epoch: strin
 /** Recovery records expire with the history retention period and are capped, newest kept. */
 export function pruneDetached(s: State, now: number): boolean {
   const cutoff = now - s.settings.retentionDays * 86_400_000;
-  const detached = s.tabs.filter(t => t.tabId === undefined).sort((a, b) => (b.detachedAt ?? now) - (a.detachedAt ?? now));
+  const detached = s.tabs.filter(t => t.tabId === undefined && t.parkedAt === undefined).sort((a, b) => (b.detachedAt ?? now) - (a.detachedAt ?? now));
   const drop = detached.filter((t, i) => i >= MAX_DETACHED || (t.detachedAt ?? now) < cutoff);
   for (const t of drop) forgetTab(s, t.id);
   return drop.length > 0;

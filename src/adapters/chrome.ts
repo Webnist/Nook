@@ -16,7 +16,7 @@ function normalize(t: chrome.tabs.Tab): BrowserTab {
 export const browser: Browser = {
   async list() { return (await chrome.tabs.query({})).filter(t => t.id !== undefined && !t.incognito).map(normalize); },
   async get(id) { return normalize(await chrome.tabs.get(id)); },
-  async create(url, windowId) { return normalize(await chrome.tabs.create({ ...(url ? { url } : {}), ...(windowId !== undefined ? { windowId } : {}), active: true })); },
+  async create(url, windowId, active = true) { return normalize(await chrome.tabs.create({ ...(url ? { url } : {}), ...(windowId !== undefined ? { windowId } : {}), active })); },
   async activate(id) { const tab = await chrome.tabs.get(id); await chrome.windows.update(tab.windowId, { focused: true }); await chrome.tabs.update(id, { active: true }); },
   async navigate(id, url) { await chrome.tabs.update(id, { url }); },
   async discard(id) { await chrome.tabs.discard(id); },

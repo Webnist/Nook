@@ -52,6 +52,8 @@ export const commandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('relink'), oldId: id, liveId: id }).strict(),
   z.object({ type: z.literal('forget'), id }).strict(),
   z.object({ type: z.literal('discard-space'), spaceId: id }).strict(),
+  z.object({ type: z.literal('close-space'), spaceId: id, confirmed: z.literal(true) }).strict(),
+  z.object({ type: z.literal('open-parked'), id }).strict(),
   z.object({ type: z.literal('keep-awake'), id, value: z.boolean() }).strict(),
   z.object({ type: z.literal('pin-keep-awake'), id, value: z.boolean() }).strict(),
   z.object({ type: z.literal('keep-awake-host'), host: hostName, value: z.boolean() }).strict(),

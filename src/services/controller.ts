@@ -1,6 +1,6 @@
 import { commandSchema, type Command, type ItemRef } from '../domain/commands';
-import { initialState, type Assignment, type Snapshot, type State } from '../domain/model';
-import { mutate, requireItem } from '../domain/workspace';
+import { initialState, type Assignment, type BrowserTab, type Snapshot, type State } from '../domain/model';
+import { forgetTab, mutate, requireItem } from '../domain/workspace';
 import { exportData, importData } from '../domain/transfer';
 import { redact, storableUrl } from '../domain/privacy';
 import { Repository } from '../storage/repository';
@@ -54,6 +54,20 @@ export class Controller {
       if (c.type === 'export') return exportData(s, c.includeArchive);
       if (!mutate(s, c)) switch (c.type) {
         case 'activate': await this.browser.activate(binding(s, c.id, this.epoch).tabId); break;
+        case 'close-space': {
+          requireItem(s.spaces, c.spaceId);
+          if (c.spaceId === s.currentSpaceId) throw new Error('今のSpaceは閉じられません。別のSpaceに切り替えてから閉じてください');
+          const r = await this.closeSpace(s, live, c.spaceId);
+          notice = `${r.closed}件のタブを閉じました。Spaceに戻ると開き直します。${r.skipped ? `${r.skipped}件（保護中・お気に入り・Chromeのピン留め・保存対象外）は閉じていません。` : ''}`;
+          break;
+        }
+        case 'open-parked': {
+          const t = requireItem(s.tabs, c.id);
+          if (t.parkedAt === undefined) throw new Error('このタブは閉じた記録ではありません');
+          const [opened] = await this.reopenParked(s, [t], undefined, true);
+          if (opened !== undefined) await this.browser.activate(opened);
+          break;
+        }
         case 'split': notice = await this.splitPair(s, binding(s, c.id, this.epoch), binding(s, c.withId, this.epoch)); break;
         case 'split-items': {
           if (!this.browser.split) throw new Error('この環境は分割ビューに対応していません');
@@ -173,6 +187,8 @@ export class Controller {
           break;
         }
       }
+      // Coming back to a closed Space reopens its tabs, in their stored order, without taking focus.
+      if (c.type === 'switch' || c.type === 'step') await this.reopenParked(s, s.tabs.filter(t => t.parkedAt !== undefined && t.spaceId === s.currentSpaceId), windowId, false);
       if (c.type === 'get') await this.autoArchive(s);
       if (c.type === 'get' && this.browser.discard) for (const id of discardTargets(s, await this.browser.list(), Date.now())) await this.browser.discard(id).catch(() => undefined);
       if (c.type === 'settings' && this.groups && JSON.parse(previous).settings.hideOtherSpaces && !s.settings.hideOtherSpaces) {
@@ -203,6 +219,43 @@ export class Controller {
       try { await archiveManually(s, binding(s, t.id, this.epoch), t.url, this.browser, this.repo, 'expired'); }
       catch (e) { if (e instanceof ArchiveProtectionError) continue; throw e; }
     }
+  }
+  /**
+   * "Close this Space, keep it": closes its tabs but keeps each record (URL, folder, order) as parked, to
+   * reopen when the Space is shown again. A pin's tab just closes, since the pin already remembers it.
+   * Protected, favorite, Chrome-pinned tabs and URLs that are not stored stay open. A window that would
+   * lose all its tabs gets a new tab first so Chrome does not close the window.
+   */
+  private async closeSpace(s: State, live: BrowserTab[], spaceId: string): Promise<{ closed: number; skipped: number }> {
+    const bound = s.tabs.filter(t => t.spaceId === spaceId && t.tabId !== undefined && t.sessionEpoch === this.epoch);
+    const tabOf = (t: Assignment) => live.find(x => x.id === t.tabId);
+    const targets = bound.filter(t => { const tab = tabOf(t); return tab && !tab.pinned && !t.protected && !s.favorites.some(f => f.tabUid === t.id) && storableUrl(t.url, s.settings); });
+    const closing = new Set(targets.map(t => t.tabId));
+    for (const windowId of new Set(targets.map(t => tabOf(t)!.windowId))) {
+      if (live.every(x => x.windowId !== windowId || closing.has(x.id))) await this.browser.create(undefined, windowId, true);
+    }
+    let closed = 0; const now = Date.now();
+    for (const t of targets) {
+      try { await this.browser.remove(t.tabId!); } catch { continue; }
+      closed++;
+      if (s.pins.some(p => p.tabUid === t.id)) { forgetTab(s, t.id); continue; }
+      delete t.tabId; delete t.sessionEpoch; delete t.windowId; delete t.detachedAt; delete t.restoreUntil;
+      t.parkedAt = now; s.candidates = s.candidates.filter(x => x.tabUid !== t.id);
+    }
+    return { closed, skipped: bound.length - targets.length };
+  }
+  /** Opens parked records again and binds them; returns the new tab ids. A tab that fails to open stays parked. */
+  private async reopenParked(s: State, records: Assignment[], windowId: number | undefined, active: boolean): Promise<number[]> {
+    const ids: number[] = []; const now = Date.now();
+    for (const t of records) {
+      const tab = await this.browser.create(t.url, windowId, active).catch(() => undefined);
+      if (!tab) continue;
+      Object.assign(t, { tabId: tab.id, sessionEpoch: this.epoch, windowId: tab.windowId }); delete t.parkedAt;
+      const a = s.activity.find(x => x.tabUid === t.id);
+      if (a) Object.assign(a, { lastActiveAt: now, observedAt: now, wasActive: false }); else s.activity.push({ tabUid: t.id, lastActiveAt: now, observedAt: now });
+      ids.push(tab.id);
+    }
+    return ids;
   }
   /** Chrome Split View for two open tab records; the second joins the first one's Space. */
   private async splitPair(s: State, a: Assignment & { tabId: number }, b: Assignment & { tabId: number }): Promise<string> {

@@ -118,7 +118,9 @@ export function App() {
   const { state: s, live } = snapshot;
   const space = s.spaces.find(x => x.id === s.currentSpaceId)!;
   const open = s.tabs.filter(t => t.tabId !== undefined && live.some(x => x.id === t.tabId));
-  const missing = s.tabs.filter(t => t.tabId === undefined);
+  const missing = s.tabs.filter(t => t.tabId === undefined && t.parkedAt === undefined);
+  /** Tabs of a closed Space: kept in place, reopened when the Space is shown again or the row is clicked. */
+  const parked = s.tabs.filter(t => t.tabId === undefined && t.parkedAt !== undefined);
   const favoriteIds = new Set(s.favorites.map(f => f.tabUid));
   const spaceTabs = open.filter(t => t.spaceId === space.id && !favoriteIds.has(t.id));
   const pinnedIds = new Set(s.pins.map(p => p.tabUid));
@@ -221,6 +223,7 @@ export function App() {
     { label: '新しいタブ', onSelect: () => { void switchTo(x.id).then(r => { if (r) void run({ type: 'new-tab', spaceId: x.id }); }); } },
     { label: 'Spaceを編集…', onSelect: () => setEditor({ kind: 'space', value: x }) },
     { label: 'このSpaceのタブを休止', onSelect: exec({ type: 'discard-space', spaceId: x.id }) },
+    { label: 'このSpaceのタブを閉じる（あとで開く）…', disabled: x.id === space.id, onSelect: () => confirm('Spaceのタブを閉じる', `「${x.name}」のタブを閉じます。URL・フォルダ・順番はパネルに残り、このSpaceに切り替えると開き直します。フォームの入力やスクロール位置は戻りません。保護中・お気に入り・Chromeのピン留めのタブは閉じません。`, { type: 'close-space', spaceId: x.id, confirmed: true }) },
     ...orderItems('spaces', x.id, ['左へ移動', '右へ移動']),
     SEP,
     { label: '新しいSpace…', onSelect: () => setEditor({ kind: 'space' }) },
@@ -290,6 +293,20 @@ export function App() {
       <button className="row-tool" aria-label={`${t.title}をアーカイブして閉じる`} title={block ? `${block}のため閉じられません` : 'アーカイブして閉じる'} disabled={busy || !!block} onClick={archiveIt}><Icon name="close" /></button>
     </li>;
   };
+  const parkedRow = (t: Assignment) => {
+    const reopen = exec({ type: 'open-parked', id: t.id });
+    const items = (): MenuEntry[] => [
+      { label: '開く', onSelect: reopen },
+      { label: 'URLをコピー', disabled: !t.url, onSelect: () => copy(t.url) },
+      SEP,
+      { label: '記録を削除', danger: true, onSelect: exec({ type: 'forget', id: t.id }) },
+    ];
+    const showMenu = openMenu(t.title, items, () => ['閉じたSpaceのタブ · クリックで開き直す', t.url]);
+    return <li key={t.id} className="tab-card row is-closed" onContextMenu={showMenu} title={`${t.title}\n${t.url}`}>
+      <button className="tab-main" disabled={busy} onClick={reopen}>{icon(t.url)}<span className="row-title">{t.title}</span><span className="sr-only"> · 閉じています（クリックで開く）</span></button>
+      <button className="row-tool" aria-label={`${t.title}の操作`} title="操作" onClick={showMenu}><Icon name="more" /></button>
+    </li>;
+  };
   const pinRow = (p: State['pins'][number]) => {
     const bound = open.find(t => t.id === p.tabUid);
     const active = bound !== undefined && live.some(x => x.id === bound.tabId && x.active);
@@ -322,6 +339,7 @@ export function App() {
   const folderSection = (f: Folder) => {
     const tabs = spaceTabs.filter(t => t.folderId === f.id && !pinnedIds.has(t.id));
     const pins = s.pins.filter(p => p.folderId === f.id);
+    const rest = parked.filter(t => t.folderId === f.id);
     const items = (): MenuEntry[] => [
       { label: f.collapsed ? '展開する' : '折りたたむ', onSelect: exec({ type: 'folder-save', ...f, collapsed: !f.collapsed }) },
       { label: 'フォルダを編集…', onSelect: () => setEditor({ kind: 'folder', value: f }) },
@@ -332,10 +350,10 @@ export function App() {
     const headingZone = zone({ accepts: d => d.kind === 'folders' && d.id !== f.id, target: f.id, act: (d, after) => ({ type: 'position', kind: 'folders', id: d.id, targetId: f.id, after }) });
     return <section className={`folder accent-${f.color}`} key={f.id} {...intoFolder(f)} aria-label={f.name}>
       <div className={`folder-heading row${hintClass(f.id)}`} {...drag('folders', f.id)} {...headingZone} onContextMenu={showMenu}>
-        <button className="tab-main" aria-expanded={!f.collapsed} onClick={exec({ type: 'folder-save', ...f, collapsed: !f.collapsed })}><span className="caret" aria-hidden="true">{f.collapsed ? '▸' : '▾'}</span><span className="folder-icon" aria-hidden="true">{f.kind === 'folder' ? '▧' : '◉'}</span><span className="row-title">{f.name}</span><span className="count">{tabs.length + pins.length}</span></button>
+        <button className="tab-main" aria-expanded={!f.collapsed} onClick={exec({ type: 'folder-save', ...f, collapsed: !f.collapsed })}><span className="caret" aria-hidden="true">{f.collapsed ? '▸' : '▾'}</span><span className="folder-icon" aria-hidden="true">{f.kind === 'folder' ? '▧' : '◉'}</span><span className="row-title">{f.name}</span><span className="count">{tabs.length + pins.length + rest.length}</span></button>
         <button className="row-tool" aria-label={`${f.name}の操作`} title="操作" onClick={showMenu}><Icon name="more" /></button>
       </div>
-      {!f.collapsed && <ul className="cards rows folder-items">{pins.map(p => pinRow(p))}{tabs.slice(0, limit).map(t => tabRow(t))}{!pins.length && !tabs.length && <li className="folder-empty">ここへドラッグ</li>}</ul>}
+      {!f.collapsed && <ul className="cards rows folder-items">{pins.map(p => pinRow(p))}{tabs.slice(0, limit).map(t => tabRow(t))}{rest.map(parkedRow)}{!pins.length && !tabs.length && !rest.length && <li className="folder-empty">ここへドラッグ</li>}</ul>}
     </section>;
   };
   const submit = async (e: FormEvent<HTMLFormElement>) => {
@@ -416,7 +434,7 @@ export function App() {
         <hr className="today-divider" />
         <section aria-labelledby="tabs-title" {...intoToday}><div className="section-heading"><h2 id="tabs-title">今日 <span className="count">{today.length}</span></h2></div>
           <button className="new-tab-row" disabled={busy} onClick={exec({ type: 'new-tab', spaceId: space.id })}><Icon name="plus" />新しいタブ</button>
-          <ul className="cards rows">{today.slice(0, limit).map(t => tabRow(t, true))}</ul>
+          <ul className="cards rows">{today.slice(0, limit).map(t => tabRow(t, true))}{parked.filter(t => t.spaceId === space.id && !t.folderId).map(parkedRow)}</ul>
           {today.length > limit && <button className="more-link" onClick={() => setLimit(limit + 150)}>さらに150件表示</button>}
         </section>
         {missing.length > 0 && <button className="recovery-link" onClick={() => setView('recovery')}>復旧候補 {missing.length}件を確認</button>}
