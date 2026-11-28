@@ -49,6 +49,7 @@ export const commandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('forget'), id }).strict(),
   z.object({ type: z.literal('discard-space'), spaceId: id }).strict(),
   z.object({ type: z.literal('keep-awake'), id, value: z.boolean() }).strict(),
+  z.object({ type: z.literal('pin-keep-awake'), id, value: z.boolean() }).strict(),
   z.object({ type: z.literal('keep-awake-host'), host: hostName, value: z.boolean() }).strict(),
   z.object({ type: z.literal('reset'), confirmed: z.literal(true) }).strict(),
 ]);

@@ -10,7 +10,7 @@ export const hours = z.union([z.literal(0), z.literal(1), z.literal(6), z.litera
 export const spaceImage = z.string().max(24000).regex(/^data:image\/(png|webp|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/, '画像の形式が不正です');
 export const spaceSchema = z.object({ id, name, icon: z.string().max(8), image: spaceImage.optional(), color, archiveHours: hours.nullable() }).strict();
 export const folderSchema = z.object({ id, spaceId: id, name, kind: z.enum(['folder', 'group']), color, collapsed: z.boolean() }).strict();
-export const pinSchema = z.object({ id, spaceId: id, folderId: id.optional(), title: z.string().max(500), url: z.string().max(8192), tabUid: id.optional() }).strict();
+export const pinSchema = z.object({ id, spaceId: id, folderId: id.optional(), title: z.string().max(500), url: z.string().max(8192), tabUid: id.optional(), keepAwake: z.boolean().optional() }).strict();
 export const tabSchema = z.object({ id, tabId: z.number().int().nonnegative().optional(), sessionEpoch: id.optional(), windowId: z.number().int().optional(), spaceId: id, folderId: id.optional(), title: z.string().max(500), url: z.string().max(8192), protected: z.boolean(), detachedAt: z.number().nonnegative().optional(), position: z.number().int().nonnegative().optional(), restoreUntil: z.number().nonnegative().optional(), keepAwake: z.boolean().optional() }).strict();
 export const favoriteSchema = z.object({ id, title: z.string().max(500), url: z.string().max(8192), tabUid: id.optional() }).strict();
 export const activitySchema = z.object({ tabUid: id, lastActiveAt: z.number().nonnegative(), observedAt: z.number().nonnegative(), wasActive: z.boolean().optional(), snoozedUntil: z.number().nonnegative().optional() }).strict();

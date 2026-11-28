@@ -8,7 +8,7 @@ export const DISCARD_BATCH = 20;
  * Tabs of other Spaces to free from memory (settings.discardMinutes, off by default).
  * Discarding keeps the tab in the strip and reloads it when selected, but a reload can drop unsaved
  * form input, so anything in use or marked as important is left alone: the current Space, active,
- * Chrome-pinned, audible, loading, split-view, protected and favorite tabs, tabs and sites marked
+ * Chrome-pinned, audible, loading, split-view, protected and favorite tabs, tabs, pins and sites marked
  * "keep awake", and tabs used recently.
  */
 export function discardTargets(s: State, live: BrowserTab[], now: number): number[] {
@@ -27,7 +27,7 @@ function pick(s: State, live: BrowserTab[], wanted: (t: State['tabs'][number]) =
   for (const tab of live) {
     if (tab.active || tab.discarded || tab.pinned || tab.audible || tab.incognito || tab.status !== 'complete' || isSplit(tab)) continue;
     const t = s.tabs.find(x => x.tabId === tab.id);
-    if (!t || t.protected || t.keepAwake || keptAwake(tab.url, s.settings.keepAwakeHosts) || s.favorites.some(f => f.tabUid === t.id) || !wanted(t)) continue;
+    if (!t || t.protected || t.keepAwake || s.pins.some(p => p.keepAwake && p.tabUid === t.id) || keptAwake(tab.url, s.settings.keepAwakeHosts) || s.favorites.some(f => f.tabUid === t.id) || !wanted(t)) continue;
     out.push(tab.id);
     if (out.length >= limit) break;
   }

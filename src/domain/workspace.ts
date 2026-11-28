@@ -98,6 +98,7 @@ export function mutate(s: State, c: Command): boolean {
     }
     case 'protect': requireItem(s.tabs, c.id).protected = c.value; break;
     case 'keep-awake': { const t = requireItem(s.tabs, c.id); if (c.value) t.keepAwake = true; else delete t.keepAwake; break; }
+    case 'pin-keep-awake': { const p = requireItem(s.pins, c.id); if (c.value) p.keepAwake = true; else delete p.keepAwake; break; }
     case 'keep-awake-host': {
       const rest = s.settings.keepAwakeHosts.filter(h => h !== c.host);
       if (c.value && rest.length >= 100) throw new Error('休止しないサイトは100件までです');

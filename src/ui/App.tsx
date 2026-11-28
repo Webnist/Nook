@@ -230,6 +230,12 @@ export function App() {
     const other = live.find(y => y.id === x.tabId);
     return other && !isSplit(other) && other.pinned === actual.pinned ? [{ label: x.title || x.url, onSelect: exec({ type: 'split', id: t.id, withId: x.id }) }] : [];
   }).slice(0, 40);
+  /** "Keep this site awake" toggle for a tab or pin; registers the host of the saved URL. */
+  const siteAwakeItem = (url: string, liveUrl: string): MenuEntry => {
+    const host = siteOf(url);
+    return host && s.settings.keepAwakeHosts.includes(host) ? { label: `${host} の休止を許可`, onSelect: exec({ type: 'keep-awake-host', host, value: false }) }
+      : { label: 'このサイトは休止しない', disabled: !host || keptAwake(liveUrl, s.settings.keepAwakeHosts) || s.settings.keepAwakeHosts.length >= 100, onSelect: exec({ type: 'keep-awake-host', host, value: true }) };
+  };
   const icon = (url: string) => url ? <img src={favicon(url)} alt="" width="16" height="16" /> : <span className="blank-icon" aria-hidden="true" />;
   const tabRow = (t: Assignment, reversed = false) => {
     const actual = live.find(x => x.id === t.tabId)!;
@@ -237,7 +243,7 @@ export function App() {
     const due = deadline(s, t);
     const decision = archiveDecision(s, t, actual, now);
     const split = isSplit(actual);
-    const host = siteOf(t.url); const siteAwake = keptAwake(actual.url, s.settings.keepAwakeHosts); const awake = !!t.keepAwake || siteAwake;
+    const awake = !!t.keepAwake || keptAwake(actual.url, s.settings.keepAwakeHosts);
     const where = `${actual.active ? '使用中 · ' : ''}${windowLabel(live, actual.windowId)}${t.protected ? ' · 保護中' : ''}${split ? ' · 分割ビュー' : ''}${actual.discarded ? ' · 休止中（メモリから解放済み）' : ''}${awake ? ' · 休止しない' : ''}`;
     const lastUsed = `最終利用 ${date(s.activity.find(a => a.tabUid === t.id)?.lastActiveAt ?? now)}`;
     const status = block ? `${block} · 整理対象外` : decision.due ? (s.settings.autoArchive ? '期限到来 · 次回の確認で自動アーカイブ' : '期限到来 · 確認待ち（自動では閉じません）') : due ? `整理候補まで ${Math.max(1, Math.ceil((due - now) / 3600000))}時間` : '自動整理は無効';
@@ -247,7 +253,7 @@ export function App() {
       { label: 'お気に入りに追加', disabled: !t.url || s.favorites.length >= 100, onSelect: exec({ type: 'favorite', id: t.id }) },
       { label: t.protected ? '保護を解除' : '保護する', onSelect: exec({ type: 'protect', id: t.id, value: !t.protected }) },
       { label: t.keepAwake ? 'このタブの休止を許可' : 'このタブは休止しない', onSelect: exec({ type: 'keep-awake', id: t.id, value: !t.keepAwake }) },
-      host && s.settings.keepAwakeHosts.includes(host) ? { label: `${host} の休止を許可`, onSelect: exec({ type: 'keep-awake-host', host, value: false }) } : { label: 'このサイトは休止しない', disabled: !host || siteAwake || s.settings.keepAwakeHosts.length >= 100, onSelect: exec({ type: 'keep-awake-host', host, value: true }) },
+      siteAwakeItem(t.url, actual.url),
       ...(splitSupported ? [split ? { label: '分割ビューを解除', onSelect: exec({ type: 'unsplit', id: t.id }) } : sub('分割ビューで並べる', pairable(t, actual))] : []),
       SEP, ...moveTo('tabs', t), ...orderItems('tabs', t.id, undefined, reversed), SEP,
       { label: 'URLをコピー', disabled: !t.url, onSelect: () => copy(t.url) },
@@ -266,17 +272,24 @@ export function App() {
     const active = bound !== undefined && live.some(x => x.id === bound.tabId && x.active);
     const drift = bound !== undefined && wandered(p.url, bound.url);
     const reset = exec({ type: 'pin-reset', id: p.id });
+    const actual = bound && live.find(x => x.id === bound.tabId);
+    const split = !!actual && isSplit(actual);
+    const awake = !!p.keepAwake || !!bound?.keepAwake || keptAwake(actual?.url ?? p.url, s.settings.keepAwakeHosts);
+    const state = `${bound ? (drift ? '固定 · 別のページに移動中' : '固定 · 開いています') : '固定 · 閉じています'}${split ? ' · 分割ビュー' : ''}${actual?.discarded ? ' · 休止中（メモリから解放済み）' : ''}${awake ? ' · 休止しない' : ''}`;
     const items = (): MenuEntry[] => [
       { label: bound ? 'タブを表示' : 'URLから開く', onSelect: exec({ type: 'open-pin', id: p.id }) },
       ...(drift ? [{ label: '固定したURLに戻る', onSelect: reset }, { label: '今のページで固定し直す', onSelect: exec({ type: 'pin-update', id: p.id }) }] : []),
+      { label: p.keepAwake ? 'この固定の休止を許可' : 'この固定は休止しない', onSelect: exec({ type: 'pin-keep-awake', id: p.id, value: !p.keepAwake }) },
+      siteAwakeItem(p.url, actual?.url ?? p.url),
+      ...(splitSupported && bound && actual ? [split ? { label: '分割ビューを解除', onSelect: exec({ type: 'unsplit', id: bound.id }) } : sub('分割ビューで並べる', pairable(bound, actual))] : []),
       SEP, ...moveTo('pins', p), ...orderItems('pins', p.id), SEP,
       { label: 'URLをコピー', onSelect: () => copy(p.url) },
       { label: '固定を解除', danger: true, onSelect: exec({ type: 'unpin', id: p.id }) },
     ];
-    const showMenu = openMenu(p.title, items, () => [bound ? (drift ? '固定 · 別のページに移動中' : '固定 · 開いています') : '固定 · 閉じています', `固定: ${p.url}`, ...(drift ? [`現在: ${bound.url}`] : [])]);
+    const showMenu = openMenu(p.title, items, () => [state, `固定: ${p.url}`, ...(drift ? [`現在: ${bound.url}`] : [])]);
     const rowZone = zone({ accepts: d => isRow(d) && d.id !== p.id && d.id !== p.tabUid, target: p.id, act: (d, after) => ({ type: 'place', kind: d.kind as 'tabs' | 'pins', id: d.id, spaceId: p.spaceId, folderId: p.folderId, targetId: p.id, after, ...(d.kind === 'tabs' ? { asPin: true as const } : {}) }) });
-    return <li className={`pin-card row ${active ? 'is-active' : ''} ${bound ? '' : 'is-closed'}${hintClass(p.id)}`} key={p.id} {...drag('pins', p.id)} {...rowZone} onContextMenu={showMenu} title={`${p.title}\n${p.url}`}>
-      <button className="tab-main" disabled={busy} onClick={exec({ type: 'open-pin', id: p.id })}>{icon(p.url)}<span className="row-title">{p.title}</span><span className="sr-only"> · 固定 · {bound ? (drift ? '別のページに移動中' : '開いています') : 'URLから開く'}</span>{drift && <span className="row-badge drift-badge" aria-hidden="true" title="固定したURLから移動しています">↗</span>}</button>
+    return <li className={`pin-card row ${active ? 'is-active' : ''} ${bound ? '' : 'is-closed'}${actual?.discarded ? ' is-sleeping' : ''}${hintClass(p.id)}`} key={p.id} {...drag('pins', p.id)} {...rowZone} onContextMenu={showMenu} title={`${p.title}\n${p.url}`}>
+      <button className="tab-main" disabled={busy} onClick={exec({ type: 'open-pin', id: p.id })}>{icon(p.url)}<span className="row-title">{p.title}</span><span className="sr-only"> · {state}</span>{split && <span className="row-badge" aria-hidden="true" title="分割ビュー">◫</span>}{drift && <span className="row-badge drift-badge" aria-hidden="true" title="固定したURLから移動しています">↗</span>}</button>
       {drift && <button className="row-tool is-shown" aria-label={`${p.title}を固定したURLに戻す`} title="固定したURLに戻る" disabled={busy} onClick={reset}><Icon name="undo" /></button>}
       <button className="row-tool" aria-label={`${p.title}の操作`} title="操作" onClick={showMenu}><Icon name="more" /></button>
     </li>;

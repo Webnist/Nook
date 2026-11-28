@@ -105,4 +105,13 @@ describe('Freeing memory of other Spaces', () => {
     expect(commandSchema.safeParse({ type: 'keep-awake-host', host: '', value: true }).success).toBe(false);
     expect(initialState().settings.keepAwakeHosts).toEqual([]);
   });
+  it('keeps the tab of a pin marked "keep awake" from sleeping', () => {
+    const { s, live } = setup();
+    mutate(s, { type: 'pin', id: s.tabs[0].id });
+    const pin = s.pins[0]; expect(pin.tabUid).toBe(s.tabs[0].id);
+    mutate(s, { type: 'pin-keep-awake', id: pin.id, value: true });
+    expect(discardTargets(s, live, Date.now())).not.toContain(1);
+    mutate(s, { type: 'pin-keep-awake', id: pin.id, value: false });
+    expect(pin.keepAwake).toBeUndefined(); expect(discardTargets(s, live, Date.now())).toContain(1);
+  });
 });
