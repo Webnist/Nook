@@ -6,6 +6,7 @@ import type { Command } from '../domain/commands';
 import type { Snapshot, State, Space, Folder, Assignment, Settings, BrowserTab } from '../domain/model';
 import { defaults } from '../domain/model';
 import { archiveDecision, closeBlock, deadline } from '../services/archive';
+import { keptAwake } from '../services/discard';
 import { windowLabel } from './format';
 import { Candidates } from './Candidates';
 import { ArcImportPanel } from './ArcImport';
@@ -24,6 +25,8 @@ type View = 'candidates' | 'tabs' | 'archive' | 'search' | 'recovery';
 const colors = { blue: '青', purple: '紫', green: '緑', orange: '橙', pink: '桃', grey: '灰' };
 const durations = [[0, '無効'], [1, '1時間'], [6, '6時間'], [12, '12時間'], [24, '24時間'], [168, '7日']] as const;
 const SEP: MenuEntry = { separator: true };
+/** Host of a saved URL for the "keep this site awake" menu; empty when the URL is not stored. */
+const siteOf = (url: string) => { try { return /^https?:$/.test(new URL(url).protocol) ? new URL(url).hostname.toLowerCase() : ''; } catch { return ''; } };
 const date = (time: number) => new Date(time).toLocaleString('ja-JP', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 function Modal({ title, children, close }: { title: string; children: ReactNode; close(): void }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -234,7 +237,8 @@ export function App() {
     const due = deadline(s, t);
     const decision = archiveDecision(s, t, actual, now);
     const split = isSplit(actual);
-    const where = `${actual.active ? '使用中 · ' : ''}${windowLabel(live, actual.windowId)}${t.protected ? ' · 保護中' : ''}${split ? ' · 分割ビュー' : ''}${actual.discarded ? ' · 休止中（メモリから解放済み）' : ''}`;
+    const host = siteOf(t.url); const siteAwake = keptAwake(actual.url, s.settings.keepAwakeHosts); const awake = !!t.keepAwake || siteAwake;
+    const where = `${actual.active ? '使用中 · ' : ''}${windowLabel(live, actual.windowId)}${t.protected ? ' · 保護中' : ''}${split ? ' · 分割ビュー' : ''}${actual.discarded ? ' · 休止中（メモリから解放済み）' : ''}${awake ? ' · 休止しない' : ''}`;
     const lastUsed = `最終利用 ${date(s.activity.find(a => a.tabUid === t.id)?.lastActiveAt ?? now)}`;
     const status = block ? `${block} · 整理対象外` : decision.due ? (s.settings.autoArchive ? '期限到来 · 次回の確認で自動アーカイブ' : '期限到来 · 確認待ち（自動では閉じません）') : due ? `整理候補まで ${Math.max(1, Math.ceil((due - now) / 3600000))}時間` : '自動整理は無効';
     const archiveIt = () => confirm('タブをアーカイブ', 'URLを保存してこのタブを閉じます。フォーム入力・未保存の編集・スクロール位置は復元できません。保存が必要な作業を終えたことを確認してください。', { type: 'archive', id: t.id, expectedUrl: t.url, confirmed: true });
@@ -242,6 +246,8 @@ export function App() {
       { label: '固定する', disabled: !t.url, onSelect: exec({ type: 'pin', id: t.id }) },
       { label: 'お気に入りに追加', disabled: !t.url || s.favorites.length >= 100, onSelect: exec({ type: 'favorite', id: t.id }) },
       { label: t.protected ? '保護を解除' : '保護する', onSelect: exec({ type: 'protect', id: t.id, value: !t.protected }) },
+      { label: t.keepAwake ? 'このタブの休止を許可' : 'このタブは休止しない', onSelect: exec({ type: 'keep-awake', id: t.id, value: !t.keepAwake }) },
+      host && s.settings.keepAwakeHosts.includes(host) ? { label: `${host} の休止を許可`, onSelect: exec({ type: 'keep-awake-host', host, value: false }) } : { label: 'このサイトは休止しない', disabled: !host || siteAwake || s.settings.keepAwakeHosts.length >= 100, onSelect: exec({ type: 'keep-awake-host', host, value: true }) },
       ...(splitSupported ? [split ? { label: '分割ビューを解除', onSelect: exec({ type: 'unsplit', id: t.id }) } : sub('分割ビューで並べる', pairable(t, actual))] : []),
       SEP, ...moveTo('tabs', t), ...orderItems('tabs', t.id, undefined, reversed), SEP,
       { label: 'URLをコピー', disabled: !t.url, onSelect: () => copy(t.url) },
@@ -411,9 +417,10 @@ function SettingsPanel({ settings, run, pending, confirm, close }: { settings: S
   const [importText, setImportText] = useState('');
   const [fileError, setFileError] = useState('');
   return <>
-    <form onSubmit={e => { const d = formValues(e); const value = { detectionEnabled: d.get('enabled') === 'on', archiveHours: Number(d.get('hours')) as Settings['archiveHours'], retentionDays: Number(d.get('retention')), maxArchive: Number(d.get('max')), excludedHosts: String(d.get('excluded')).split(/\s+/).map(x => x.trim()).filter(Boolean), theme: d.get('theme') as Settings['theme'], swipeThreshold: Number(d.get('swipe')), hideOtherSpaces: d.get('hide') === 'on', autoArchive: d.get('auto') === 'on', discardMinutes: Number(d.get('discard')) as Settings['discardMinutes'] }; void run({ type: 'settings', value }).then(result => { if (result) close(); }); }}>
+    <form onSubmit={e => { const d = formValues(e); const value = { detectionEnabled: d.get('enabled') === 'on', archiveHours: Number(d.get('hours')) as Settings['archiveHours'], retentionDays: Number(d.get('retention')), maxArchive: Number(d.get('max')), excludedHosts: String(d.get('excluded')).split(/\s+/).map(x => x.trim()).filter(Boolean), theme: d.get('theme') as Settings['theme'], swipeThreshold: Number(d.get('swipe')), hideOtherSpaces: d.get('hide') === 'on', autoArchive: d.get('auto') === 'on', discardMinutes: Number(d.get('discard')) as Settings['discardMinutes'], keepAwakeHosts: String(d.get('awake')).split(/\s+/).map(x => x.trim()).filter(Boolean) }; void run({ type: 'settings', value }).then(result => { if (result) close(); }); }}>
       <label className="check"><input type="checkbox" name="hide" defaultChecked={settings.hideOtherSpaces} />他のSpaceのタブを隠す（タブグループで折りたたむ）</label><p className="hint">操作中のウィンドウで、Spaceごとにタブグループを作って切り替えます。自分で作ったタブグループ・Chromeのピン留め・お気に入りには触れません。無効にするとグループを解除します。</p>
       <label>他のSpaceのタブをメモリから解放<select name="discard" defaultValue={settings.discardMinutes}><option value={0}>しない</option><option value={1}>1分使わなかったら</option><option value={5}>5分使わなかったら</option><option value={15}>15分使わなかったら</option><option value={30}>30分使わなかったら</option><option value={60}>1時間使わなかったら</option></select></label><p className="hint">タブを開いたまま中身だけをメモリから外し（Chromeの「タブの破棄」）、動作を軽くします。選ぶと読み込み直すため、入力途中のフォームなどは消えることがあります。今のSpace・使用中・Chromeのピン留め・音声再生中・保護中・お気に入り・分割ビューのタブは対象外です。1分ごとに確認します。Spaceを右クリックして「このSpaceのタブを休止」を選ぶと、時間を待たずにすぐ休止できます。</p>
+      <label>休止しないサイト（1行1件）<textarea name="awake" defaultValue={settings.keepAwakeHosts.join('\n')} placeholder="mail.google.com" /></label><p className="hint">サブドメインも対象。タブの右クリック「このサイトは休止しない」でも追加できます。タブ単位なら「このタブは休止しない」を使います。</p>
       <label className="check"><input type="checkbox" name="enabled" defaultChecked={settings.detectionEnabled} />自動整理の候補検出を有効にする</label><p className="notice">期限を過ぎたタブを候補一覧に追加します。下の自動アーカイブを有効にしない限り、確認なしでは閉じません。</p>
       <label className="check"><input type="checkbox" name="auto" defaultChecked={settings.autoArchive} />候補を確認なしで自動アーカイブする</label><p className="warning">有効にすると、期限を過ぎたタブを確認なしでURLを保存して閉じます。フォーム入力や編集中の内容は失われ、復元できません。使用中・固定・お気に入り・音声再生中・保護中・読み込み中のタブは閉じません。候補検出が有効なときだけ動作します。</p>
       <label>共通の整理期限<select name="hours" defaultValue={settings.archiveHours}><DurationOptions /></select></label><label>履歴の保存日数<input name="retention" type="number" min={1} max={365} required defaultValue={settings.retentionDays} /></label><label>履歴の上限件数<input name="max" type="number" min={1} max={5000} required defaultValue={settings.maxArchive} /></label>

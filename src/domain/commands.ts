@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { id, name, color, hours, settingsSchema, spaceImage } from './model';
+import { id, name, color, hours, hostName, settingsSchema, spaceImage } from './model';
 const urlItem = z.object({ title: z.string().max(500), url: z.string().max(8192) }).strict();
 /** Arc sidebar data after parsing in the panel; the worker validates and filters it again. */
 export const arcImportSchema = z.object({
@@ -48,6 +48,8 @@ export const commandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('relink'), oldId: id, liveId: id }).strict(),
   z.object({ type: z.literal('forget'), id }).strict(),
   z.object({ type: z.literal('discard-space'), spaceId: id }).strict(),
+  z.object({ type: z.literal('keep-awake'), id, value: z.boolean() }).strict(),
+  z.object({ type: z.literal('keep-awake-host'), host: hostName, value: z.boolean() }).strict(),
   z.object({ type: z.literal('reset'), confirmed: z.literal(true) }).strict(),
 ]);
 export type Command = z.infer<typeof commandSchema>;

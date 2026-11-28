@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { initialState, type Snapshot } from '../src/domain/model';
 import { reconcile } from '../src/services/tabs';
-import { discardTargets, DISCARD_BATCH, spaceDiscardTargets } from '../src/services/discard';
+import { discardTargets, DISCARD_BATCH, keptAwake, spaceDiscardTargets } from '../src/services/discard';
+import { mutate } from '../src/domain/workspace';
+import { commandSchema } from '../src/domain/commands';
 import { Controller } from '../src/services/controller';
 import { Repository } from '../src/storage/repository';
 import { FakeBrowser, MemoryStore, tab } from './helpers';
@@ -76,5 +78,31 @@ describe('Freeing memory of other Spaces', () => {
     const store = new MemoryStore(); await new Repository(store).save(s);
     await new Controller(new Repository(store), browser, s.tabs[0].sessionEpoch!).execute({ type: 'discard-space', spaceId: work });
     expect(browser.discarded).toEqual([3, 4, 5, 6, 7, 8]); expect(browser.removed).toEqual([]);
+  });
+  it('skips a tab marked "keep awake", automatically and from the Space menu', () => {
+    const { s, live, work } = setup();
+    mutate(s, { type: 'keep-awake', id: s.tabs[0].id, value: true });
+    expect(discardTargets(s, live, Date.now())).toEqual([2, 3, 4, 5, 6, 7, 8]);
+    expect(spaceDiscardTargets(s, live, work)).toEqual([2, 3, 4, 5, 6, 7, 8]);
+    mutate(s, { type: 'keep-awake', id: s.tabs[0].id, value: false });
+    expect(s.tabs[0].keepAwake).toBeUndefined(); expect(discardTargets(s, live, Date.now())).toHaveLength(8);
+  });
+  it('skips sites kept awake, subdomains included, by the live URL', () => {
+    const { s, live } = setup();
+    Object.assign(live[0], { url: 'https://mail.example.com/inbox' }); Object.assign(live[1], { url: 'https://example.com/' });
+    Object.assign(live[2], { url: 'https://notexample.com/' });
+    mutate(s, { type: 'keep-awake-host', host: 'example.com', value: true });
+    mutate(s, { type: 'keep-awake-host', host: 'example.com', value: true });
+    expect(s.settings.keepAwakeHosts).toEqual(['example.com']);
+    expect(discardTargets(s, live, Date.now())).toEqual([3, 4, 5, 6, 7, 8]);
+    expect(keptAwake('not a url', ['example.com'])).toBe(false);
+    mutate(s, { type: 'keep-awake-host', host: 'example.com', value: false });
+    expect(s.settings.keepAwakeHosts).toEqual([]);
+  });
+  it('validates the host and old settings stay valid', () => {
+    expect(commandSchema.safeParse({ type: 'keep-awake-host', host: 'Mail.Example.com', value: true }).data).toMatchObject({ host: 'mail.example.com' });
+    expect(commandSchema.safeParse({ type: 'keep-awake-host', host: 'https://x/', value: true }).success).toBe(false);
+    expect(commandSchema.safeParse({ type: 'keep-awake-host', host: '', value: true }).success).toBe(false);
+    expect(initialState().settings.keepAwakeHosts).toEqual([]);
   });
 });

@@ -97,6 +97,13 @@ export function mutate(s: State, c: Command): boolean {
       break;
     }
     case 'protect': requireItem(s.tabs, c.id).protected = c.value; break;
+    case 'keep-awake': { const t = requireItem(s.tabs, c.id); if (c.value) t.keepAwake = true; else delete t.keepAwake; break; }
+    case 'keep-awake-host': {
+      const rest = s.settings.keepAwakeHosts.filter(h => h !== c.host);
+      if (c.value && rest.length >= 100) throw new Error('休止しないサイトは100件までです');
+      s.settings.keepAwakeHosts = c.value ? [...rest, c.host] : rest;
+      break;
+    }
     case 'pin': {
       const t = requireItem(s.tabs, c.id);
       if (!storableUrl(t.url, s.settings)) throw new Error('このURLは保存対象外です');

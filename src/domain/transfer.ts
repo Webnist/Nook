@@ -18,7 +18,7 @@ export function importData(state: State, json: string): void {
     if (!spaceIds.has(x.spaceId)) throw new Error('importの所属Spaceが不正です');
     if ('folderId' in x && x.folderId && !d.folders.some(f => f.id === x.folderId && f.spaceId === x.spaceId)) throw new Error('importのフォルダが不正です');
   }
-  s.settings = { ...d.settings, detectionEnabled: false, autoArchive: false, hideOtherSpaces: s.settings.hideOtherSpaces, excludedHosts: [...new Set([...s.settings.excludedHosts, ...d.settings.excludedHosts])] };
+  s.settings = { ...d.settings, detectionEnabled: false, autoArchive: false, hideOtherSpaces: s.settings.hideOtherSpaces, excludedHosts: [...new Set([...s.settings.excludedHosts, ...d.settings.excludedHosts])], keepAwakeHosts: [...new Set([...s.settings.keepAwakeHosts, ...d.settings.keepAwakeHosts])].slice(0, 100) };
   for (const x of [...d.pins, ...(d.favorites ?? []), ...(d.archive ?? [])]) if (!storableUrl(x.url, s.settings)) throw new Error('importに保存禁止URLが含まれています');
   s.spaces.push(...d.spaces.map(x => ({ ...x, id: get(x.id) })));
   s.folders.push(...d.folders.map(x => ({ ...x, id: get(x.id), spaceId: get(x.spaceId) })));
