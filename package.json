@@ -13,7 +13,8 @@
     "lint": "eslint .",
     "test": "vitest run",
     "test:e2e": "vite build && playwright test",
-    "check": "npm run typecheck && npm run lint && npm test && npm run build"
+    "check": "npm run typecheck && npm run lint && npm test && npm run build",
+    "screenshots": "vite build && NOOK_SCREENSHOTS=1 playwright test -g \"README screenshots\""
   },
   "dependencies": {
     "react": "19.3.1",

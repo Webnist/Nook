@@ -336,3 +336,54 @@ test('archive history filters by Space and reason, groups by day and restores a 
   await expect(today).toContainText('復元済み');
   await context.pages().find(p => p.url() === tab.url)?.close();
 });
+// README images (docs/images). Runs only via `npm run screenshots`; uses made-up sample data only.
+test('README screenshots', async () => {
+  test.skip(!process.env.NOOK_SCREENSHOTS, 'npm run screenshots で実行します');
+  const colors = ['#3a6be6', '#e8505b', '#2f9e6e', '#f29d38', '#8a5cf6', '#14a3c7', '#d6458f', '#6b7280'];
+  const pages: Page[] = [];
+  const open = async (path: string, title: string) => {
+    const p = await context.newPage(); pages.push(p);
+    await p.goto(`https://example.org/${path}`);
+    const color = colors[pages.length % colors.length];
+    await p.evaluate(([t, c]) => {
+      document.title = t;
+      const icon = document.createElement('link'); icon.rel = 'icon';
+      icon.href = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="4" fill="${c}"/><circle cx="8" cy="8" r="3" fill="#fff"/></svg>`)}`;
+      document.head.append(icon);
+    }, [title, color]);
+  };
+  const titles = ['メール', 'カレンダー', 'ニュース', '仕様書', 'デザイン案', 'Issue #42 ログインを改善', 'PR: 検索を高速化', '週次ミーティング メモ', 'リリースノート下書き'];
+  for (const [i, title] of titles.entries()) await open(`demo-${i}`, title);
+  await panel.bringToFront();
+  await expect.poll(async () => (await snapshot()).state.tabs.filter(t => titles.includes(t.title)).length).toBe(titles.length);
+  const s = await snapshot(); const uid = (title: string) => s.state.tabs.find(t => t.title === title)!.id;
+  const work = s.state.currentSpaceId;
+  await command({ type: 'space-save', id: work, name: '仕事', icon: '💼', color: 'blue', archiveHours: null });
+  for (const t of ['メール', 'カレンダー', 'ニュース']) await command({ type: 'favorite', id: uid(t) });
+  for (const t of ['仕様書', 'デザイン案']) await command({ type: 'pin', id: uid(t) });
+  await command({ type: 'folder-save', spaceId: work, name: 'プロジェクトA', kind: 'folder', color: 'purple', collapsed: false });
+  const folder = (await snapshot()).state.folders[0].id;
+  for (const t of ['Issue #42 ログインを改善', '週次ミーティング メモ']) await command({ type: 'place', kind: 'tabs', id: uid(t), spaceId: work, folderId: folder, after: true, asPin: true });
+  for (const [name, icon, color] of [['個人', '🏠', 'green'], ['学習', '📚', 'orange'], ['趣味', '🎨', 'pink']] as const) await command({ type: 'space-save', name, icon, color, archiveHours: null });
+  // Keep the panel's own tab and blank tabs out of the picture.
+  const spare = (await snapshot()).state.spaces.at(-1)!.id;
+  for (const t of (await snapshot()).state.tabs) if (t.tabId !== undefined && !titles.includes(t.title)) await command({ type: 'move', kind: 'tabs', id: t.id, spaceId: spare });
+  await command({ type: 'switch', spaceId: work });
+  // The panel runs as a tab here; give it its own window so a demo tab can be the active one.
+  await panel.evaluate(async () => { const me = await chrome.tabs.getCurrent(); await chrome.windows.create({ tabId: me!.id, focused: false }); });
+  await command({ type: 'activate', id: uid('PR: 検索を高速化') });
+  await mkdir('docs/images', { recursive: true });
+  await panel.setViewportSize({ width: 360, height: 640 });
+  for (const theme of ['light', 'dark'] as const) {
+    await command({ type: 'settings', value: { ...(await snapshot()).state.settings, theme } });
+    await panel.reload(); await expect(panel.getByRole('heading', { name: '固定', exact: true })).toBeVisible();
+    await panel.waitForTimeout(300);
+    await panel.screenshot({ path: `docs/images/screenshot-${theme}.png` });
+  }
+  await panel.locator('.tab-card').filter({ hasText: 'PR: 検索を高速化' }).click({ button: 'right', position: { x: 120, y: 16 } });
+  await expect(panel.getByRole('menu')).toBeVisible(); await panel.waitForTimeout(200);
+  await panel.screenshot({ path: 'docs/images/context-menu.png' });
+  await panel.keyboard.press('Escape');
+  await command({ type: 'settings', value: { ...(await snapshot()).state.settings, theme: 'system' } });
+  for (const p of pages) await p.close();
+});
