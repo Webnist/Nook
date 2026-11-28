@@ -8,6 +8,8 @@ export interface Browser {
   get(id: number): Promise<BrowserTab>;
   create(url?: string, windowId?: number): Promise<BrowserTab>;
   activate(id: number): Promise<void>;
+  /** Loads url in an existing tab (used to return a pinned tab to its pinned URL). */
+  navigate(id: number, url: string): Promise<void>;
   remove(id: number): Promise<void>;
   /** Chrome Split View (tabs.createSplit, Chrome 155+). Undefined or throwing when unsupported. */
   split?(a: number, b: number): Promise<void>;
@@ -15,6 +17,11 @@ export interface Browser {
 }
 /** tabs.SPLIT_VIEW_ID_NONE */
 export const NO_SPLIT = -1;
+/** A pinned tab has wandered when its page differs from the pinned URL (the #fragment is ignored). */
+export function wandered(pinUrl: string, current: string): boolean {
+  const strip = (u: string) => u.split('#')[0];
+  return current !== '' && strip(pinUrl) !== strip(current);
+}
 export const isSplit = (t: Pick<BrowserTab, 'splitViewId'>) => t.splitViewId !== undefined && t.splitViewId !== NO_SPLIT;
 export function reconcile(s: State, live: BrowserTab[], epoch: string, now: number): void {
   const eligible = live.filter(t => !t.incognito);

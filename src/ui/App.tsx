@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { send, watch, favicon, canSplit, closePanel } from '../adapters/chrome';
-import { isSplit } from '../services/tabs';
+import { isSplit, wandered } from '../services/tabs';
 import { SpaceIcon, SpaceImageField } from './SpaceImage';
 import type { Command } from '../domain/commands';
 import type { Snapshot, State, Space, Folder, Assignment, Settings, BrowserTab } from '../domain/model';
@@ -232,16 +232,20 @@ export function App() {
   const pinRow = (p: State['pins'][number]) => {
     const bound = open.find(t => t.id === p.tabUid);
     const active = bound !== undefined && live.some(x => x.id === bound.tabId && x.active);
+    const drift = bound !== undefined && wandered(p.url, bound.url);
+    const reset = exec({ type: 'pin-reset', id: p.id });
     const items = (): MenuEntry[] => [
       { label: bound ? 'タブを表示' : 'URLから開く', onSelect: exec({ type: 'open-pin', id: p.id }) },
+      ...(drift ? [{ label: '固定したURLに戻る', onSelect: reset }, { label: '今のページで固定し直す', onSelect: exec({ type: 'pin-update', id: p.id }) }] : []),
       SEP, ...moveTo('pins', p), ...orderItems('pins', p.id), SEP,
       { label: 'URLをコピー', onSelect: () => copy(p.url) },
       { label: '固定を解除', danger: true, onSelect: exec({ type: 'unpin', id: p.id }) },
     ];
-    const showMenu = openMenu(p.title, items, () => [bound ? '固定 · 開いています' : '固定 · 閉じています', p.url]);
+    const showMenu = openMenu(p.title, items, () => [bound ? (drift ? '固定 · 別のページに移動中' : '固定 · 開いています') : '固定 · 閉じています', `固定: ${p.url}`, ...(drift ? [`現在: ${bound.url}`] : [])]);
     const rowZone = zone({ accepts: d => isRow(d) && d.id !== p.id && d.id !== p.tabUid, target: p.id, act: (d, after) => ({ type: 'place', kind: d.kind as 'tabs' | 'pins', id: d.id, spaceId: p.spaceId, folderId: p.folderId, targetId: p.id, after, ...(d.kind === 'tabs' ? { asPin: true as const } : {}) }) });
     return <li className={`pin-card row ${active ? 'is-active' : ''} ${bound ? '' : 'is-closed'}${hintClass(p.id)}`} key={p.id} {...drag('pins', p.id)} {...rowZone} onContextMenu={showMenu} title={`${p.title}\n${p.url}`}>
-      <button className="tab-main" disabled={busy} onClick={exec({ type: 'open-pin', id: p.id })}>{icon(p.url)}<span className="row-title">{p.title}</span><span className="sr-only"> · 固定 · {bound ? '開いています' : 'URLから開く'}</span></button>
+      <button className="tab-main" disabled={busy} onClick={exec({ type: 'open-pin', id: p.id })}>{icon(p.url)}<span className="row-title">{p.title}</span><span className="sr-only"> · 固定 · {bound ? (drift ? '別のページに移動中' : '開いています') : 'URLから開く'}</span>{drift && <span className="row-badge drift-badge" aria-hidden="true" title="固定したURLから移動しています">↗</span>}</button>
+      {drift && <button className="row-tool is-shown" aria-label={`${p.title}を固定したURLに戻す`} title="固定したURLに戻る" disabled={busy} onClick={reset}><Icon name="undo" /></button>}
       <button className="row-tool" aria-label={`${p.title}の操作`} title="操作" onClick={showMenu}><Icon name="more" /></button>
     </li>;
   };

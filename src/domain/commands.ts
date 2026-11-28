@@ -26,6 +26,9 @@ export const commandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('pin'), id }).strict(),
   z.object({ type: z.literal('unpin'), id }).strict(),
   z.object({ type: z.literal('open-pin'), id }).strict(),
+  /** Arc-style pinned tabs: go back to the pinned URL, or make the current page the pinned one. */
+  z.object({ type: z.literal('pin-reset'), id }).strict(),
+  z.object({ type: z.literal('pin-update'), id }).strict(),
   z.object({ type: z.literal('favorite'), id }).strict(),
   z.object({ type: z.literal('unfavorite'), id }).strict(),
   z.object({ type: z.literal('open-favorite'), id }).strict(),

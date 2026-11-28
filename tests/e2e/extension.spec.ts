@@ -287,3 +287,16 @@ test('drag and drop reorders Today, pins by dropping on the pinned area and keep
   expect(a.page.isClosed()).toBe(false); expect(b.page.isClosed()).toBe(false);
   await a.page.close(); await b.page.close();
 });
+test('a pinned tab that wandered away returns to its pinned URL in the same tab', async () => {
+  const { page, tab } = await createFixture();
+  await command({ type: 'pin', id: tab.id });
+  const pinned = page.url();
+  await page.goto('https://example.org/wandered'); await panel.bringToFront();
+  const button = panel.getByRole('button', { name: 'テスト資料を固定したURLに戻す' });
+  await expect(button).toBeVisible();
+  await button.click();
+  await expect.poll(() => page.url()).toBe(pinned);
+  await expect(button).toBeHidden();
+  expect((await snapshot()).state.tabs.find(t => t.id === tab.id)?.tabId).toBe(tab.tabId);
+  await page.close();
+});

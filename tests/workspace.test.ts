@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { initialState, validateState, type Snapshot } from '../src/domain/model';
 import { mutate } from '../src/domain/workspace';
-import { reconcile, relink } from '../src/services/tabs';
+import { reconcile, relink, wandered } from '../src/services/tabs';
 import { Controller } from '../src/services/controller';
 import { Repository } from '../src/storage/repository';
 import { FakeBrowser, MemoryStore, tab } from './helpers';
@@ -142,5 +142,39 @@ describe('Drag and drop placement', () => {
     mutate(s, { type: 'space-save', name: '別', icon: '◎', color: 'purple', archiveHours: null });
     mutate(s, { type: 'folder-save', spaceId: s.currentSpaceId, name: 'C', kind: 'folder', color: 'blue', collapsed: false });
     expect(() => mutate(s, { type: 'position', kind: 'folders', id: s.folders[2].id, targetId: a.id, after: true })).toThrow('別のSpace');
+  });
+});
+
+describe('Pinned tabs return to their pinned URL', () => {
+  async function pinned() {
+    const browser = new FakeBrowser(); browser.tabs = [tab(1, { url: 'https://example.org/home', title: 'ホーム' })];
+    const c = new Controller(new Repository(new MemoryStore()), browser, crypto.randomUUID());
+    const first = await c.execute({ type: 'get' }) as Snapshot;
+    const snap = await c.execute({ type: 'pin', id: first.state.tabs[0].id }) as Snapshot;
+    return { browser, c, pin: snap.state.pins[0] };
+  }
+  it('notices a wandered tab, sends it back, or re-pins the current page', async () => {
+    const { browser, c, pin } = await pinned();
+    expect(wandered(pin.url, 'https://example.org/home#top')).toBe(false);
+    expect(wandered(pin.url, '')).toBe(false);
+    Object.assign(browser.tabs[0], { url: 'https://example.org/elsewhere', title: '別のページ' });
+    let snap = await c.sync() as Snapshot;
+    expect(wandered(pin.url, snap.state.tabs[0].url)).toBe(true);
+    snap = await c.execute({ type: 'pin-reset', id: pin.id }) as Snapshot;
+    expect(browser.navigated).toEqual([[1, 'https://example.org/home']]);
+    expect(wandered(pin.url, snap.state.tabs[0].url)).toBe(false);
+    Object.assign(browser.tabs[0], { url: 'https://example.org/next', title: '次のページ' });
+    await c.sync();
+    snap = await c.execute({ type: 'pin-update', id: pin.id }) as Snapshot;
+    expect(snap.state.pins[0]).toMatchObject({ url: 'https://example.org/next', title: '次のページ' });
+    expect(browser.removed).toEqual([]); expect(browser.created).toEqual([]);
+  });
+  it('refuses to re-pin an unstorable page and to reset a closed tab', async () => {
+    const { browser, c, pin } = await pinned();
+    browser.tabs[0].url = 'chrome://settings'; await c.sync();
+    await expect(c.execute({ type: 'pin-update', id: pin.id })).rejects.toThrow('保存対象外');
+    browser.tabs = []; await c.sync();
+    await expect(c.execute({ type: 'pin-reset', id: pin.id })).rejects.toThrow('開いていません');
+    expect(browser.navigated).toEqual([]);
   });
 });

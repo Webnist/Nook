@@ -99,3 +99,7 @@ Spaceの画像（`src/ui/SpaceImage.tsx`）、Chromeの分割ビュー（右ク�
 ## 2026-11-28 ドラッグで並べ替え
 
 `place`（タブ・固定を位置指定で移動、タブを固定へ落とすと固定）と `position`（Space・フォルダ・お気に入りの並べ替え）コマンドを追加し、行・タイル・Spaceアイコンのドラッグに対応。「今日」は作成日時順から保存順の逆順（新しい順）に変更し、上下移動メニューも表示順に合わせた。unit追加（workspace.test.ts）、E2E追加（今日の並べ替えと固定エリアへのドロップ）。初回E2Eでドラッグが一切効かず2件失敗：ドラッグ開始時にお気に入りの受け皿を表示して画面がずれ、Chromeがドラッグを取り消していたため。受け皿の表示をやめ、ドラッグ中の判定をstateではなくMIMEタイプ（`application/x-nook-<種類>`）から行うよう変更。`test:e2e` は古い `dist` で走らないよう先にビルドするようにした。`npm run check` 成功（Vitest **111 PASS**）、`npm run test:e2e` **12 PASS**。
+
+## 2026-11-28 固定タブを元のURLに戻す
+
+`pin-reset`（固定したURLを同じタブで読み込み直す）と `pin-update`（今のページで固定し直す）を追加し、固定から移動中のタブに ↗ と ↩ ボタンを表示（#以降の違いは無視）。unit追加（workspace.test.ts）、E2E追加（同じタブで固定URLに戻ること）。`npm run check` 成功（Vitest **113 PASS**）、`npm run test:e2e` **13 PASS**。

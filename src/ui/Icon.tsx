@@ -5,6 +5,7 @@ const shapes = {
   plus: <path d="M12 5v14M5 12h14" />,
   more: <><circle cx="6" cy="12" r="1.3" /><circle cx="12" cy="12" r="1.3" /><circle cx="18" cy="12" r="1.3" /></>,
   close: <path d="m7 7 10 10M17 7 7 17" />,
+  undo: <path d="M9 6 4.5 10.5 9 15M4.5 10.5H14a5 5 0 0 1 0 10h-2.5" />,
   sidebar: <><rect x="3.5" y="4.5" width="17" height="15" rx="2.5" /><path d="M9.5 4.5v15M15 10l-2 2 2 2" /></>,
 };
 /** Line icons drawn with currentColor; always decorative (the button carries the label). */

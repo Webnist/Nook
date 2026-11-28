@@ -173,3 +173,5 @@ code { font-size: 11px; overflow-wrap: anywhere; }
 .favorite.drop-before, .space-dot.drop-before { box-shadow: inset 2px 0 0 var(--accent) !important; }
 .favorite.drop-after, .space-dot.drop-after { box-shadow: inset -2px 0 0 var(--accent) !important; }
 .row[draggable='true'], .favorite[draggable='true'], .space-dot[draggable='true'] { -webkit-user-drag: element; }
+.row-tool.is-shown { opacity: 1; }
+.drift-badge { color: var(--accent); font-size: 11px; }

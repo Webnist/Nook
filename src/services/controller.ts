@@ -98,6 +98,25 @@ export class Controller {
           notice = `${r.spaces}件のSpace、${r.folders}件のフォルダ、${r.pins}件の固定、${r.favorites}件のお気に入りを追加しました。`;
           break;
         }
+        case 'pin-reset': {
+          const pin = requireItem(s.pins, c.id);
+          if (!storableUrl(pin.url, s.settings)) throw new Error('このURLは保存対象外です');
+          const connected = s.tabs.find(t => t.id === pin.tabUid && t.tabId !== undefined);
+          if (connected?.tabId === undefined) throw new Error('固定したタブは開いていません。クリックで開いてください');
+          await this.browser.navigate(connected.tabId, pin.url);
+          await this.browser.activate(connected.tabId);
+          connected.url = pin.url;
+          break;
+        }
+        case 'pin-update': {
+          const pin = requireItem(s.pins, c.id);
+          const connected = s.tabs.find(t => t.id === pin.tabUid && t.tabId !== undefined);
+          if (!connected) throw new Error('固定したタブは開いていません');
+          if (!storableUrl(connected.url, s.settings)) throw new Error('今のページのURLは保存対象外です');
+          Object.assign(pin, { url: connected.url, title: connected.title });
+          notice = `固定を「${connected.title}」に更新しました。`;
+          break;
+        }
         case 'open-pin': {
           const pin = requireItem(s.pins, c.id);
           if (!storableUrl(pin.url, s.settings)) throw new Error('このURLは保存対象外です');
