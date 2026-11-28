@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNod
 import { send, watch, favicon, canSplit, closePanel } from '../adapters/chrome';
 import { isSplit, wandered } from '../services/tabs';
 import { SpaceIcon, SpaceImageField } from './SpaceImage';
-import type { Command } from '../domain/commands';
-import type { Snapshot, State, Space, Folder, Assignment, Settings, BrowserTab } from '../domain/model';
+import type { Command, ItemRef } from '../domain/commands';
+import type { Snapshot, State, Space, Folder, Assignment, Settings } from '../domain/model';
 import { defaults } from '../domain/model';
 import { archiveDecision, closeBlock, deadline } from '../services/archive';
 import { keptAwake } from '../services/discard';
@@ -59,6 +59,8 @@ export function App() {
   const [menu, setMenu] = useState<MenuState>();
   const [dragging, setDragging] = useState<Drag>();
   const [hint, setHint] = useState<{ id: string; after: boolean }>();
+  /** Rows picked with Shift/⌘-click for Split View (two at most; a third replaces the oldest). */
+  const [pair, setPair] = useState<ItemRef[]>([]);
   const shell = useRef<HTMLDivElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   /** Replaced on every render so the single window listener always sees the current state. */
@@ -120,6 +122,16 @@ export function App() {
   const favoriteIds = new Set(s.favorites.map(f => f.tabUid));
   const spaceTabs = open.filter(t => t.spaceId === space.id && !favoriteIds.has(t.id));
   const pinnedIds = new Set(s.pins.map(p => p.tabUid));
+  const openIds = new Set(open.map(t => t.id));
+  const pairKey = (r: ItemRef) => `${r.kind}:${r.id}`;
+  const picked = (r: ItemRef) => pair.some(x => pairKey(x) === pairKey(r));
+  /** Shift/⌘-click: toggle the row in the Split View pair instead of opening it. */
+  const pick = (r: ItemRef) => (e: { shiftKey: boolean; metaKey: boolean; ctrlKey: boolean; preventDefault(): void }) => {
+    if (!(e.shiftKey || e.metaKey || e.ctrlKey)) return false;
+    e.preventDefault();
+    setPair(old => picked(r) ? old.filter(x => pairKey(x) !== pairKey(r)) : [...old, r].slice(-2));
+    return true;
+  };
   // Newest first: new tabs are appended to the stored list, so Today shows it reversed (drag order is kept).
   const today = spaceTabs.filter(t => !t.folderId && !pinnedIds.has(t.id)).reverse();
   const matches = (title: string, url = '', spaceId = '', folderId = '') => `${title} ${url} ${s.spaces.find(x => x.id === spaceId)?.name ?? ''} ${s.folders.find(x => x.id === folderId)?.name ?? ''}`.toLowerCase().includes(query.toLowerCase().trim());
@@ -229,13 +241,15 @@ export function App() {
    * Tabs Chrome can pair with this one (not split yet, same pinned state): the same Space first, then
    * one submenu per other Space. A tab from another Space moves into this tab's Space when paired.
    */
-  const pairable = (t: Assignment, actual: BrowserTab): MenuEntry[] => {
-    const choices = (spaceId: string) => open.filter(x => x.spaceId === spaceId && x.id !== t.id && !favoriteIds.has(x.id)).flatMap(x => {
+  const pairable = (self: ItemRef, spaceId: string, pinned: boolean): MenuEntry[] => {
+    const split = (other: ItemRef): Command => ({ type: 'split-items', items: [self, other] });
+    // Closed pins open as normal tabs, so they only pair with tabs that are not pinned in Chrome.
+    const choices = (sid: string): MenuEntry[] => [...open.filter(x => x.spaceId === sid && x.id !== self.id && !favoriteIds.has(x.id)).flatMap(x => {
       const other = live.find(y => y.id === x.tabId);
-      return other && !isSplit(other) && other.pinned === actual.pinned ? [{ label: x.title || x.url || '（無題）', onSelect: exec({ type: 'split', id: t.id, withId: x.id }) }] : [];
-    }).slice(0, 60);
-    const others = s.spaces.filter(x => x.id !== t.spaceId).map(x => ({ x, items: choices(x.id) })).filter(o => o.items.length);
-    const here = choices(t.spaceId);
+      return other && !isSplit(other) && other.pinned === pinned ? [{ label: x.title || x.url || '（無題）', onSelect: exec(split({ kind: 'tabs', id: x.id })) }] : [];
+    }), ...(pinned ? [] : s.pins.filter(p => p.spaceId === sid && p.id !== self.id && !openIds.has(p.tabUid ?? '')).map(p => ({ label: `${p.title || p.url}（閉じた固定）`, onSelect: exec(split({ kind: 'pins', id: p.id })) })))].slice(0, 60);
+    const others = s.spaces.filter(x => x.id !== spaceId).map(x => ({ x, items: choices(x.id) })).filter(o => o.items.length);
+    const here = choices(spaceId);
     return [...here, ...(here.length && others.length ? [SEP] : []), ...others.map(o => sub(`${o.x.name}（${o.items.length}）`, o.items))];
   };
   /** "Keep this site awake" toggle for a tab or pin; registers the host of the saved URL. */
@@ -262,15 +276,16 @@ export function App() {
       { label: t.protected ? '保護を解除' : '保護する', onSelect: exec({ type: 'protect', id: t.id, value: !t.protected }) },
       { label: t.keepAwake ? 'このタブの休止を許可' : 'このタブは休止しない', onSelect: exec({ type: 'keep-awake', id: t.id, value: !t.keepAwake }) },
       siteAwakeItem(t.url, actual.url),
-      ...(splitSupported ? [split ? { label: '分割ビューを解除', onSelect: exec({ type: 'unsplit', id: t.id }) } : sub('分割ビューで並べる', pairable(t, actual))] : []),
+      ...(splitSupported ? [split ? { label: '分割ビューを解除', onSelect: exec({ type: 'unsplit', id: t.id }) } : sub('分割ビューで並べる', pairable({ kind: 'tabs', id: t.id }, t.spaceId, actual.pinned))] : []),
       SEP, ...moveTo('tabs', t), ...orderItems('tabs', t.id, undefined, reversed), SEP,
       { label: 'URLをコピー', disabled: !t.url, onSelect: () => copy(t.url) },
       { label: 'アーカイブして閉じる…', danger: true, disabled: !!block, onSelect: archiveIt },
     ];
     const showMenu = openMenu(t.title, items, () => [where, lastUsed, status]);
     const rowZone = zone({ accepts: d => d.kind === 'tabs' && d.id !== t.id, target: t.id, act: (d, after) => ({ type: 'place', kind: 'tabs', id: d.id, spaceId: t.spaceId, folderId: t.folderId, targetId: t.id, after: reversed ? !after : after }) });
-    return <li key={t.id} className={`tab-card row ${actual.active ? 'is-active' : ''}${actual.discarded ? ' is-sleeping' : ''}${hintClass(t.id)}`} {...drag('tabs', t.id)} {...rowZone} onContextMenu={showMenu} title={`${t.title}\n${lastUsed}\n${status}`}>
-      <button className="tab-main" onClick={exec({ type: 'activate', id: t.id })} disabled={busy}>{icon(t.url)}<span className="row-title">{t.title}</span><span className="sr-only"> · {where}</span>{split && <span className="row-badge" aria-hidden="true" title="分割ビュー">◫</span>}{t.protected && <span className="row-badge" aria-hidden="true">🔒</span>}</button>
+    const ref: ItemRef = { kind: 'tabs', id: t.id };
+    return <li key={t.id} className={`tab-card row ${actual.active ? 'is-active' : ''}${actual.discarded ? ' is-sleeping' : ''}${picked(ref) ? ' is-picked' : ''}${hintClass(t.id)}`} {...drag('tabs', t.id)} {...rowZone} onContextMenu={showMenu} title={`${t.title}\n${lastUsed}\n${status}`}>
+      <button className="tab-main" aria-pressed={picked(ref) || undefined} onClick={e => { if (!pick(ref)(e)) void run({ type: 'activate', id: t.id }); }} disabled={busy}>{icon(t.url)}<span className="row-title">{t.title}</span><span className="sr-only"> · {where}</span>{split && <span className="row-badge" aria-hidden="true" title="分割ビュー">◫</span>}{t.protected && <span className="row-badge" aria-hidden="true">🔒</span>}</button>
       <button className="row-tool" aria-label={`${t.title}の操作`} title="操作" onClick={showMenu}><Icon name="more" /></button>
       <button className="row-tool" aria-label={`${t.title}をアーカイブして閉じる`} title={block ? `${block}のため閉じられません` : 'アーカイブして閉じる'} disabled={busy || !!block} onClick={archiveIt}><Icon name="close" /></button>
     </li>;
@@ -281,6 +296,8 @@ export function App() {
     const drift = bound !== undefined && wandered(p.url, bound.url);
     const reset = exec({ type: 'pin-reset', id: p.id });
     const actual = bound && live.find(x => x.id === bound.tabId);
+    // An open pin pairs as its tab, so selecting the pin and its tab row is the same thing.
+    const ref: ItemRef = bound ? { kind: 'tabs', id: bound.id } : { kind: 'pins', id: p.id };
     const split = !!actual && isSplit(actual);
     const awake = !!p.keepAwake || !!bound?.keepAwake || keptAwake(actual?.url ?? p.url, s.settings.keepAwakeHosts);
     const state = `${bound ? (drift ? '固定 · 別のページに移動中' : '固定 · 開いています') : '固定 · 閉じています'}${split ? ' · 分割ビュー' : ''}${actual?.discarded ? ' · 休止中（メモリから解放済み）' : ''}${awake ? ' · 休止しない' : ''}`;
@@ -289,15 +306,15 @@ export function App() {
       ...(drift ? [{ label: '固定したURLに戻る', onSelect: reset }, { label: '今のページで固定し直す', onSelect: exec({ type: 'pin-update', id: p.id }) }] : []),
       { label: p.keepAwake ? 'この固定の休止を許可' : 'この固定は休止しない', onSelect: exec({ type: 'pin-keep-awake', id: p.id, value: !p.keepAwake }) },
       siteAwakeItem(p.url, actual?.url ?? p.url),
-      ...(splitSupported && bound && actual ? [split ? { label: '分割ビューを解除', onSelect: exec({ type: 'unsplit', id: bound.id }) } : sub('分割ビューで並べる', pairable(bound, actual))] : []),
+      ...(splitSupported ? [split && bound ? { label: '分割ビューを解除', onSelect: exec({ type: 'unsplit', id: bound.id }) } : sub('分割ビューで並べる', pairable(ref, p.spaceId, actual?.pinned ?? false))] : []),
       SEP, ...moveTo('pins', p), ...orderItems('pins', p.id), SEP,
       { label: 'URLをコピー', onSelect: () => copy(p.url) },
       { label: '固定を解除', danger: true, onSelect: exec({ type: 'unpin', id: p.id }) },
     ];
     const showMenu = openMenu(p.title, items, () => [state, `固定: ${p.url}`, ...(drift ? [`現在: ${bound.url}`] : [])]);
     const rowZone = zone({ accepts: d => isRow(d) && d.id !== p.id && d.id !== p.tabUid, target: p.id, act: (d, after) => ({ type: 'place', kind: d.kind as 'tabs' | 'pins', id: d.id, spaceId: p.spaceId, folderId: p.folderId, targetId: p.id, after, ...(d.kind === 'tabs' ? { asPin: true as const } : {}) }) });
-    return <li className={`pin-card row ${active ? 'is-active' : ''} ${bound ? '' : 'is-closed'}${actual?.discarded ? ' is-sleeping' : ''}${hintClass(p.id)}`} key={p.id} {...drag('pins', p.id)} {...rowZone} onContextMenu={showMenu} title={`${p.title}\n${p.url}`}>
-      <button className="tab-main" disabled={busy} onClick={exec({ type: 'open-pin', id: p.id })}>{icon(p.url)}<span className="row-title">{p.title}</span><span className="sr-only"> · {state}</span>{split && <span className="row-badge" aria-hidden="true" title="分割ビュー">◫</span>}{drift && <span className="row-badge drift-badge" aria-hidden="true" title="固定したURLから移動しています">↗</span>}</button>
+    return <li className={`pin-card row ${active ? 'is-active' : ''} ${bound ? '' : 'is-closed'}${actual?.discarded ? ' is-sleeping' : ''}${picked(ref) ? ' is-picked' : ''}${hintClass(p.id)}`} key={p.id} {...drag('pins', p.id)} {...rowZone} onContextMenu={showMenu} title={`${p.title}\n${p.url}`}>
+      <button className="tab-main" disabled={busy} aria-pressed={picked(ref) || undefined} onClick={e => { if (!pick(ref)(e)) void run({ type: 'open-pin', id: p.id }); }}>{icon(p.url)}<span className="row-title">{p.title}</span><span className="sr-only"> · {state}</span>{split && <span className="row-badge" aria-hidden="true" title="分割ビュー">◫</span>}{drift && <span className="row-badge drift-badge" aria-hidden="true" title="固定したURLから移動しています">↗</span>}</button>
       {drift && <button className="row-tool is-shown" aria-label={`${p.title}を固定したURLに戻す`} title="固定したURLに戻る" disabled={busy} onClick={reset}><Icon name="undo" /></button>}
       <button className="row-tool" aria-label={`${p.title}の操作`} title="操作" onClick={showMenu}><Icon name="more" /></button>
     </li>;
@@ -343,6 +360,7 @@ export function App() {
   };
   keyHandler.current = e => {
     if (editor || menu || e.defaultPrevented || e.isComposing) return;
+    if (e.key === 'Escape' && pair.length && view === 'tabs') { e.preventDefault(); setPair([]); return; }
     const focused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const a = keyAction(e, Boolean(focused?.closest('input, textarea, select, [contenteditable="true"]')));
     if (!a) return;
@@ -417,6 +435,7 @@ export function App() {
       </>}
       {view === 'recovery' && <><h2>復旧候補</h2><p className="hint">再起動後に関連付けを確定できなかった記録です。再起動のときは、URLと位置が一対一で対応するタブを自動で結び付けます。同じURLのタブの数が合わないなど判断できないものだけがここに残ります。元の作業と対応するタブを選んでください。自分で閉じたタブは含みません。記録は履歴の保存日数を過ぎるか500件を超えると古い順に削除されます。</p><ul className="cards">{missing.slice(0, limit).map(t => <li key={t.id} className="archive-card"><h3>{t.title}</h3><p className="url">{t.url}</p><small>元のSpace: {s.spaces.find(x => x.id === t.spaceId)?.name}</small><form onSubmit={e => { const d = formValues(e); confirm('タブを再関連付け', '選択したタブを元のSpace・フォルダへ移し、この記録に関連付けます。URL一致だけで同一作業とは判断できません。', { type: 'relink', oldId: t.id, liveId: String(d.get('liveId')) }); }}><label>対応する開いたタブ<select name="liveId" required defaultValue=""><option value="" disabled>タブを選択</option>{open.map(x => <option key={x.id} value={x.id}>{x.title}（{windowLabel(live, x.windowId)}）</option>)}</select></label><button type="submit" disabled={busy}>関連付ける</button></form><button onClick={() => confirm('復旧記録を削除', 'この記録だけを削除します。固定URLと開いているタブは残ります。', { type: 'forget', id: t.id })}>記録を削除</button></li>)}</ul>{missing.length > limit && <button onClick={() => setLimit(limit + 150)}>さらに表示</button>}</>}
     </main>
+    {view === 'tabs' && pair.length > 0 && <div className="pair-bar" role="region" aria-label="分割ビューの選択"><span>{pair.length === 1 ? 'もう1つを Shift+クリック' : '2つを選択中'}</span>{splitSupported && <button className="primary" disabled={busy || pair.length < 2} onClick={() => { const [a, b] = pair; if (a && b) void run({ type: 'split-items', items: [a, b] }).then(r => { if (r) setPair([]); }); }}>分割ビューで並べる</button>}<button onClick={() => setPair([])}>選択を解除</button></div>}
     <footer className="space-bar">
       <button className="icon-button" aria-label="アーカイブ" title="アーカイブと復旧" aria-current={view === 'archive' || view === 'recovery' ? 'page' : undefined} onClick={() => { setView('archive'); setLimit(150); }}><Icon name="archive" /></button>
       <nav aria-label="Space一覧"><ul>{s.spaces.map(x => <li key={x.id}><button className={`space-dot accent-${x.color}${hintClass(x.id)}`} {...drag('spaces', x.id)} {...zone({ accepts: d => (d.kind === 'spaces' && d.id !== x.id) || isRow(d), target: x.id, horizontal: true, act: (d, after) => d.kind === 'spaces' ? { type: 'position', kind: 'spaces', id: d.id, targetId: x.id, after } : { type: 'move', kind: d.kind as 'tabs' | 'pins', id: d.id, spaceId: x.id } })} aria-label={`${x.name}へ切り替え`} aria-current={x.id === space.id ? 'true' : undefined} title={`${x.name}\n右クリックで操作`} disabled={busy} onClick={() => void switchTo(x.id)} onContextMenu={openMenu(x.name, () => spaceItems(x))}><SpaceIcon space={x} /></button></li>)}</ul></nav>

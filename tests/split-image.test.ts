@@ -63,6 +63,21 @@ describe('Chrome Split View', () => {
     await expect(c.execute({ type: 'unsplit', id: uid(2) })).rejects.toThrow('分割ビューではありません');
     expect(browser.removed).toEqual([]);
   });
+  it('pairs panel rows picked together, opening a closed pin first in the same window', async () => {
+    const browser = new SplitBrowser(); const { c, uid } = await setup(browser);
+    let snap = await c.execute({ type: 'pin', id: uid(2) }) as Snapshot;
+    const pinId = snap.state.pins[0].id;
+    browser.tabs = browser.tabs.filter(t => t.id !== 2); c.removed(2, false);
+    snap = await c.execute({ type: 'get' }) as Snapshot;
+    expect(snap.state.tabs.some(t => t.id === snap.state.pins[0].tabUid && t.tabId !== undefined)).toBe(false);
+    snap = await c.execute({ type: 'split-items', items: [{ kind: 'tabs', id: uid(1) }, { kind: 'pins', id: pinId }] }) as Snapshot;
+    expect(browser.created).toEqual(['https://example.org/b']);
+    const opened = browser.tabs.at(-1)!.id;
+    expect(browser.splits).toEqual([[1, opened]]);
+    expect(snap.state.tabs.find(t => t.id === snap.state.pins[0].tabUid)!.tabId).toBe(opened);
+    await expect(c.execute({ type: 'split-items', items: [{ kind: 'tabs', id: uid(1) }, { kind: 'tabs', id: uid(1) }] })).rejects.toThrow('別のタブ');
+    expect(commandSchema.safeParse({ type: 'split-items', items: [{ kind: 'tabs', id: uid(1) }] }).success).toBe(false);
+  });
   it('refuses favorites, mixed pinned state, the same tab and unsupported browsers', async () => {
     const browser = new SplitBrowser(); const { c, uid } = await setup(browser);
     await expect(c.execute({ type: 'split', id: uid(1), withId: uid(1) })).rejects.toThrow('別のタブ');

@@ -14,6 +14,7 @@ export const SHORTCUTS: [string, string][] = [
   ['Alt + N', '今のSpaceに新しいタブ'],
   ['↑ / ↓', 'タブ・固定の行の間を移動（Enterで開く）'],
   ['Shift+F10 / メニューキー', '選んでいる行の右クリックメニュー'],
+  ['Shift / ⌘ + クリック', 'タブ・固定を2つ選んで分割ビューで並べる（Escで解除）'],
   ['?', 'この一覧を表示'],
   ['Alt + Shift + ← / →', '前後のSpace（Chrome全体で有効）'],
   ['Alt + Shift + S', 'パネルを開く・閉じる（Chrome全体で有効）'],

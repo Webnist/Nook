@@ -1,5 +1,5 @@
-import { commandSchema, type Command } from '../domain/commands';
-import { initialState, type Snapshot, type State } from '../domain/model';
+import { commandSchema, type Command, type ItemRef } from '../domain/commands';
+import { initialState, type Assignment, type Snapshot, type State } from '../domain/model';
 import { mutate, requireItem } from '../domain/workspace';
 import { exportData, importData } from '../domain/transfer';
 import { redact, storableUrl } from '../domain/privacy';
@@ -54,18 +54,11 @@ export class Controller {
       if (c.type === 'export') return exportData(s, c.includeArchive);
       if (!mutate(s, c)) switch (c.type) {
         case 'activate': await this.browser.activate(binding(s, c.id, this.epoch).tabId); break;
-        case 'split': {
+        case 'split': notice = await this.splitPair(s, binding(s, c.id, this.epoch), binding(s, c.withId, this.epoch)); break;
+        case 'split-items': {
           if (!this.browser.split) throw new Error('この環境は分割ビューに対応していません');
-          if (c.id === c.withId) throw new Error('別のタブを選んでください');
-          const a = binding(s, c.id, this.epoch); const b = binding(s, c.withId, this.epoch);
-          if (s.favorites.some(f => f.tabUid === a.id || f.tabUid === b.id)) throw new Error('お気に入りのタブは分割ビューにできません');
-          const [first, second] = [await this.browser.get(a.tabId), await this.browser.get(b.tabId)];
-          if (isSplit(first) || isSplit(second)) throw new Error('すでに分割ビューのタブがあります。先に分割を解除してください');
-          if (first.pinned !== second.pinned) throw new Error('Chromeでピン留めしたタブと、していないタブは並べられません');
-          // Same Space, so with hidden Spaces both tabs end up in the same tab group as Chrome requires.
-          b.spaceId = a.spaceId; delete b.folderId;
-          await this.browser.split(first.id, second.id);
-          notice = `「${a.title}」と「${b.title}」を分割ビューにしました。`;
+          const a = await this.pairTab(s, c.items[0]);
+          notice = await this.splitPair(s, a, await this.pairTab(s, c.items[1], a.windowId));
           break;
         }
         case 'unsplit': {
@@ -210,6 +203,32 @@ export class Controller {
       try { await archiveManually(s, binding(s, t.id, this.epoch), t.url, this.browser, this.repo, 'expired'); }
       catch (e) { if (e instanceof ArchiveProtectionError) continue; throw e; }
     }
+  }
+  /** Chrome Split View for two open tab records; the second joins the first one's Space. */
+  private async splitPair(s: State, a: Assignment & { tabId: number }, b: Assignment & { tabId: number }): Promise<string> {
+    if (!this.browser.split) throw new Error('この環境は分割ビューに対応していません');
+    if (a.id === b.id) throw new Error('別のタブを選んでください');
+    if (s.favorites.some(f => f.tabUid === a.id || f.tabUid === b.id)) throw new Error('お気に入りのタブは分割ビューにできません');
+    const [first, second] = [await this.browser.get(a.tabId), await this.browser.get(b.tabId)];
+    if (isSplit(first) || isSplit(second)) throw new Error('すでに分割ビューのタブがあります。先に分割を解除してください');
+    if (first.pinned !== second.pinned) throw new Error('Chromeでピン留めしたタブと、していないタブは並べられません');
+    // Same Space, so with hidden Spaces both tabs end up in the same tab group as Chrome requires.
+    b.spaceId = a.spaceId; delete b.folderId;
+    await this.browser.split(first.id, second.id);
+    return `「${a.title}」と「${b.title}」を分割ビューにしました。`;
+  }
+  /** The open tab of a panel row. A closed pin is opened first (in `windowId` when given), like open-pin. */
+  private async pairTab(s: State, ref: ItemRef, windowId?: number): Promise<Assignment & { tabId: number }> {
+    if (ref.kind === 'tabs') return binding(s, ref.id, this.epoch);
+    const pin = requireItem(s.pins, ref.id);
+    const connected = s.tabs.find(t => t.id === pin.tabUid && t.tabId !== undefined && t.sessionEpoch === this.epoch);
+    if (connected) return binding(s, connected.id, this.epoch);
+    if (!storableUrl(pin.url, s.settings)) throw new Error('このURLは保存対象外です');
+    const tab = await this.browser.create(pin.url, windowId);
+    reconcile(s, [...(await this.browser.list()).filter(x => x.id !== tab.id), tab], this.epoch, Date.now());
+    const t = s.tabs.find(t => t.tabId === tab.id)!;
+    Object.assign(t, { spaceId: pin.spaceId, folderId: pin.folderId }); pin.tabUid = t.id;
+    return binding(s, t.id, this.epoch);
   }
   sync(): Promise<Snapshot | string> { return this.execute({ type: 'get' }); }
   /** Minute alarm for short discard delays: reads state but never writes, so it stays cheap when the setting is off. */

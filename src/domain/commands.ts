@@ -7,12 +7,16 @@ export const arcImportSchema = z.object({
   favorites: z.array(urlItem).max(100),
 }).strict();
 export type ArcImport = z.infer<typeof arcImportSchema>;
+/** A row of the panel: an open tab record, or a pin (opened first when it has no tab). */
+export const itemRef = z.object({ kind: z.enum(['tabs', 'pins']), id }).strict();
+export type ItemRef = z.infer<typeof itemRef>;
 export const commandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('get') }).strict(),
   z.object({ type: z.literal('switch'), spaceId: id }).strict(),
   z.object({ type: z.literal('step'), delta: z.union([z.literal(-1), z.literal(1)]) }).strict(),
   z.object({ type: z.literal('space-save'), id: id.optional(), name, color, icon: z.string().max(8), image: spaceImage.nullable().optional(), archiveHours: hours.nullable() }).strict(),
   z.object({ type: z.literal('split'), id, withId: id }).strict(),
+  z.object({ type: z.literal('split-items'), items: z.tuple([itemRef, itemRef]) }).strict(),
   z.object({ type: z.literal('unsplit'), id }).strict(),
   z.object({ type: z.literal('space-delete'), id, target: id }).strict(),
   z.object({ type: z.literal('reorder'), kind: z.enum(['spaces', 'folders', 'pins', 'tabs', 'favorites']), id, delta: z.union([z.literal(-1), z.literal(1)]) }).strict(),
