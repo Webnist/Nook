@@ -68,11 +68,12 @@ describe('Lifecycle and reconciliation', () => {
     const second = await new Controller(new Repository(store), browser, epoch).sync() as Snapshot;
     expect(second.state.tabs[0].id).toBe(first.state.tabs[0].id); expect(second.state.tabs[0].windowId).toBe(7);
   });
-  it('does not trust recycled tabIds after restart, or merge duplicate URLs', () => {
-    const s = initialState(); reconcile(s, [tab(1), tab(2)], crypto.randomUUID(), 1000); const old = s.tabs.map(t => t.id);
-    reconcile(s, [tab(1), tab(2)], crypto.randomUUID(), 2000);
-    expect(s.tabs).toHaveLength(4); expect(s.tabs.filter(t => old.includes(t.id)).every(t => t.tabId === undefined)).toBe(true);
-    relink(s, old[0], s.tabs[2].id); expect(s.tabs[0].tabId).toBe(1); expect(s.tabs).toHaveLength(3); validateState(s);
+  it('does not trust recycled tabIds after restart, and leaves duplicate URLs with unequal counts to the user', () => {
+    const s = initialState(); reconcile(s, [tab(1, { index: 0 }), tab(2, { index: 1 })], crypto.randomUUID(), 1000); const old = s.tabs.map(t => t.id);
+    // Tab id 2 is recycled for one of the two same-URL tabs: counts differ, so nothing is guessed.
+    reconcile(s, [tab(2, { index: 0 })], crypto.randomUUID(), 2000);
+    expect(s.tabs).toHaveLength(3); expect(s.tabs.filter(t => old.includes(t.id)).every(t => t.tabId === undefined)).toBe(true);
+    relink(s, old[0], s.tabs[2].id); expect(s.tabs[0].tabId).toBe(2); expect(s.tabs).toHaveLength(2); validateState(s);
   });
   it('onReplaced transfers only the event-identified binding', async () => {
     const store = new MemoryStore(); const browser = new FakeBrowser(); const c = new Controller(new Repository(store), browser, crypto.randomUUID());

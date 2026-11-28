@@ -11,7 +11,7 @@ export const canSplit = () => typeof globalThis.chrome?.tabs !== 'undefined' && 
 const SPLIT_UNSUPPORTED = 'このChromeは拡張機能からの分割ビューに対応していません（Chrome 155以降が必要です）';
 function normalize(t: chrome.tabs.Tab): BrowserTab {
   if (t.id === undefined) throw new Error('タブIDがありません');
-  return { id: t.id, windowId: t.windowId, url: t.url ?? '', title: t.title ?? '無題', active: t.active, pinned: t.pinned, audible: Boolean(t.audible), discarded: t.discarded, incognito: t.incognito, status: t.status, pendingUrl: t.pendingUrl, lastAccessed: t.lastAccessed, openerTabId: t.openerTabId, groupId: t.groupId, splitViewId: (t as SplitTab).splitViewId };
+  return { id: t.id, windowId: t.windowId, url: t.url ?? '', title: t.title ?? '無題', active: t.active, pinned: t.pinned, audible: Boolean(t.audible), discarded: t.discarded, incognito: t.incognito, status: t.status, pendingUrl: t.pendingUrl, lastAccessed: t.lastAccessed, openerTabId: t.openerTabId, groupId: t.groupId, splitViewId: (t as SplitTab).splitViewId, index: t.index };
 }
 export const browser: Browser = {
   async list() { return (await chrome.tabs.query({})).filter(t => t.id !== undefined && !t.incognito).map(normalize); },

@@ -155,13 +155,16 @@ test('settings, export privacy, import, narrow layout and accessibility', async 
   expect((await new AxeBuilder({ page: panel }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze()).violations).toEqual([]);
   await panel.screenshot({ path: 'output/playwright/panel-light-320.png', fullPage: true });
 });
-test('browser restart conservatively preserves former assignments and supports explicit relink', async () => {
+test('browser restart rebinds a restored tab to its former record and keeps the recovery view', async () => {
   const { tab } = await createFixture(); await addSpace('再起動用'); const before = await snapshot();
+  const former = before.state.tabs.find(t => t.id === tab.id)!;
   await context.close(); await launch();
   const after = await snapshot(); expect(after.state.spaces.map(x => x.name)).toEqual(before.state.spaces.map(x => x.name));
-  expect(after.state.tabs.find(t => t.id === tab.id)?.tabId).toBeUndefined();
-  const restored = after.state.tabs.find(t => t.url === tab.url && t.tabId !== undefined);
-  if (restored) { await command({ type: 'relink', oldId: tab.id, liveId: restored.id }); expect((await snapshot()).state.tabs.find(t => t.id === tab.id)?.tabId).toBe(restored.tabId); }
+  // Chrome may restore the tab a moment after start-up; within the restore window it is still matched.
+  const restored = await expect.poll(async () => (await snapshot()).state.tabs.some(t => t.url === tab.url && t.tabId !== undefined), { timeout: 5000 }).toBe(true).then(() => true, () => false);
+  const record = (await snapshot()).state.tabs.find(t => t.id === tab.id)!;
+  if (restored) { expect(record.tabId).toBeDefined(); expect(record.spaceId).toBe(former.spaceId); expect((await snapshot()).state.tabs.filter(t => t.url === tab.url)).toHaveLength(1); }
+  else expect(record.detachedAt).toBeDefined();
   await panel.getByRole('button', { name: 'アーカイブ', exact: true }).click(); await panel.getByRole('button', { name: /^復旧候補/ }).click(); await expect(panel.getByRole('heading', { name: '復旧候補' })).toBeVisible();
   expect(errors).toEqual([]);
 });

@@ -38,10 +38,10 @@ describe('Closed tabs and recovery records', () => {
     const s = initialState(); const epoch = crypto.randomUUID();
     reconcile(s, [tab(1)], epoch, 1000);
     const next = crypto.randomUUID();
-    reconcile(s, [tab(5)], next, 2000);
+    reconcile(s, [tab(5, { url: 'https://example.org/another' })], next, 2000);
     const old = s.tabs.find(t => t.tabId === undefined)!; const live = s.tabs.find(t => t.tabId === 5)!;
     expect(old.detachedAt).toBe(2000); expect(live.detachedAt).toBeUndefined();
-    reconcile(s, [tab(5)], next, 3000); expect(old.detachedAt).toBe(2000);
+    reconcile(s, [tab(5, { url: 'https://example.org/another' })], next, 3000); expect(old.detachedAt).toBe(2000);
     relink(s, old.id, live.id);
     expect(old.detachedAt).toBeUndefined(); expect(old.tabId).toBe(5); expect(validateState(s)).toBeDefined();
   });

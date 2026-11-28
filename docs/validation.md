@@ -120,3 +120,7 @@ Spaceの画像（`src/ui/SpaceImage.tsx`）、Chromeの分割ビュー（右ク�
 
 タブの切り替え（onActivated）と新規タブ（onCreated）で、即時の同期と100ms後の同期が二重に走っていた。`src/services/scheduler.ts` に同期の予約を一本化し、短時間のイベントは最も早い予定時刻で1回にまとめ、実行中に来た要求は終了後に1回だけ再実行する（同時実行しない）。unit追加（scheduler.test.ts）。`npm run check` 成功（Vitest **158 PASS**）、`npm run test:e2e` **15 PASS**。
 
+## 2026-11-28 再起動後のSpace割り当てを自動で引き継ぐ
+
+再起動前に開いていた記録と復元タブを、URLが一対一で対応する場合（同じURLが複数なら数が等しいときだけ位置順）に自動で結び付けるよう変更。再起動から5分間は遅れて復元されたタブも対象。曖昧なものは従来どおり復旧候補。unit追加（restart.test.ts）、再起動E2Eを自動結び付けの確認に更新。`npm run check` 成功（Vitest **162 PASS**）、`npm run test:e2e` **15 PASS・1 skip**（READMEの撮影）。ただし再起動E2Eは、テスト用Chromeがタブを復元した場合は自動結び付けを、復元しなかった場合は復旧候補を確かめる作りで、今回どちらの経路だったかは出力から判別できない。実際のChromeでの再起動確認が必要。
+
