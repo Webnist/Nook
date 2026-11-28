@@ -225,11 +225,19 @@ export function App() {
   ];
   const chromeRuntime = Boolean(globalThis.chrome?.runtime?.id);
   const splitSupported = chromeRuntime && canSplit();
-  /** Tabs of the same Space that Chrome can pair with this one (not split yet, same pinned state). */
-  const pairable = (t: Assignment, actual: BrowserTab): MenuEntry[] => open.filter(x => x.spaceId === t.spaceId && x.id !== t.id && !favoriteIds.has(x.id)).flatMap(x => {
-    const other = live.find(y => y.id === x.tabId);
-    return other && !isSplit(other) && other.pinned === actual.pinned ? [{ label: x.title || x.url, onSelect: exec({ type: 'split', id: t.id, withId: x.id }) }] : [];
-  }).slice(0, 40);
+  /**
+   * Tabs Chrome can pair with this one (not split yet, same pinned state): the same Space first, then
+   * one submenu per other Space. A tab from another Space moves into this tab's Space when paired.
+   */
+  const pairable = (t: Assignment, actual: BrowserTab): MenuEntry[] => {
+    const choices = (spaceId: string) => open.filter(x => x.spaceId === spaceId && x.id !== t.id && !favoriteIds.has(x.id)).flatMap(x => {
+      const other = live.find(y => y.id === x.tabId);
+      return other && !isSplit(other) && other.pinned === actual.pinned ? [{ label: x.title || x.url || '（無題）', onSelect: exec({ type: 'split', id: t.id, withId: x.id }) }] : [];
+    }).slice(0, 60);
+    const others = s.spaces.filter(x => x.id !== t.spaceId).map(x => ({ x, items: choices(x.id) })).filter(o => o.items.length);
+    const here = choices(t.spaceId);
+    return [...here, ...(here.length && others.length ? [SEP] : []), ...others.map(o => sub(`${o.x.name}（${o.items.length}）`, o.items))];
+  };
   /** "Keep this site awake" toggle for a tab or pin; registers the host of the saved URL. */
   const siteAwakeItem = (url: string, liveUrl: string): MenuEntry => {
     const host = siteOf(url);
