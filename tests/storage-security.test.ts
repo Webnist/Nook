@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { initialState, validateState } from '../src/domain/model';
 import { migrate, Repository } from '../src/storage/repository';
 import { exportData, importData } from '../src/domain/transfer';
-import { storableUrl, safeUrl, redact } from '../src/domain/privacy';
+import { storableUrl, safeUrl, redact, sensitiveParam } from '../src/domain/privacy';
 import { reconcile } from '../src/services/tabs';
 import { mutate } from '../src/domain/workspace';
 import { MemoryStore, tab } from './helpers';
@@ -26,6 +26,20 @@ describe('Storage, migrations and privacy', () => {
     expect(storableUrl('https://other.org/?access_token=secret', settings)).toBe(false);
     expect(storableUrl('https://other.org/#token=secret', settings)).toBe(false);
     expect(storableUrl('https://other.org/oauth/callback', settings)).toBe(false);
+  });
+  it.each(['access_token', 'id_token', 'refreshToken', 'client_secret', 'password', 'X-Amz-Signature', 'sig', 'sessionId', 'PHPSESSID', 'JSESSIONID', 'sid', 'api_key', 'apiKey', 'apikey', 'key', 'code', 'auth', 'auth_code', 'verificationCode', 'SAMLResponse', 'jwt', 'otp', 'ticket'])('treats %s as a credential parameter', key => {
+    expect(sensitiveParam(key)).toBe(true);
+  });
+  it.each(['authuser', 'author', 'keyword', 'keywords', 'zipcode', 'country_code', 'lang_code', 'promo_code', 'hotkey', 'monkey', 'q', 'page', 'sort_key'])('allows the ordinary parameter %s', key => {
+    expect(sensitiveParam(key)).toBe(false);
+  });
+  it('stores everyday URLs that the old substring check rejected, and still checks SPA fragments', () => {
+    const settings = { excludedHosts: [] };
+    expect(storableUrl('https://docs.google.com/document/d/abc/edit?authuser=0', settings)).toBe(true);
+    expect(storableUrl('https://shop.example.com/search?keyword=靴&zipcode=1000001', settings)).toBe(true);
+    expect(storableUrl('https://blog.example.com/?author=me#comments', settings)).toBe(true);
+    expect(storableUrl('https://app.example.com/#/settings?code=abc', settings)).toBe(false);
+    expect(storableUrl('https://app.example.com/?state=x&code=abc', settings)).toBe(false);
   });
   it('purges excluded URLs from current and backup', async () => {
     const s = initialState(); reconcile(s, [tab()], crypto.randomUUID(), 1000); mutate(s, { type: 'pin', id: s.tabs[0].id });

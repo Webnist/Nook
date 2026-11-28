@@ -111,3 +111,8 @@ Spaceの画像（`src/ui/SpaceImage.tsx`）、Chromeの分割ビュー（右ク�
 ## 2026-11-28 アーカイブ履歴をSpace・日付ごとに表示
 
 アーカイブ画面に、Space（今のSpace／すべて）と種類（自動／手動）の絞り込み、日付ごとのまとまり、日付単位の「まとめて復元」（100件まで）を追加。E2E追加。`npm run check` 成功（Vitest **117 PASS**）、`npm run test:e2e` **15 PASS**。
+
+## 2026-11-28 認証情報らしいURLの判定を見直し
+
+クエリのキー名の部分一致から単語単位の判定へ変更（詳細は security.md）。unit追加（storage-security.test.ts：対象外にするキー23件、保存するキー13件、URL例5件）。`npm run check` 成功（Vitest **154 PASS**）、`npm run test:e2e` **15 PASS**。
+

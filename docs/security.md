@@ -34,3 +34,13 @@ picomatchは開発用glob処理の依存であり、配布distのコードには
 - CSPの `img-src` に `data:` を追加した。Spaceの画像はパネル内でcanvasに描き直した64pxのPNG/WebP（data URL、24000文字以下、`data:image/(png|webp|jpeg);base64,` のみ）としてschemaで検証して保存する。SVGは受け付けず、スクリプトや外部参照を含まない。外部URLの画像は読み込まない。
 - 分割ビュー（`tabs.createSplit` / `tabs.unsplit`）とパネルを閉じる操作（`sidePanel.close`、未対応時は `window.close`）は追加の権限を必要としない。開閉ショートカットはChrome標準の `_execute_action`（ツールバーアイコンのクリックと同じ）を使い、独自の通信経路は追加していない。
 
+## 2026-11-28 認証情報らしいURLの判定を見直し
+
+従来はクエリのキー名に token・code・auth・key などが部分一致するだけで保存対象外にしており、Googleの `?authuser=0` や `keyword`・`zipcode`・`author` を含む普通のページまで固定・保存できなかった。キー名を単語（snake・kebab・camelCase）に分けて判定する方式に変更した。
+
+- 単語として含むと対象外: token、secret、password、passwd、pwd、credential(s)、signature、sig、session、sessionid、sid、apikey、jwt、otp、saml、bearer など。`PHPSESSID` のような `…sess(ion)id` も対象外。
+- キー名そのものが一致すると対象外: code、auth、key、pass、ticket、nonce。
+- code は auth・oauth・verification・otp・login・reset と、key は api・access・secret・private・auth・license と組み合わさると対象外（`auth_code`、`api_key` など）。`promo_code`・`sort_key` は保存する。
+- `#/page?code=…` のようなSPAのフラグメント内のクエリも判定する。
+- パス（oauth・authorize・callback・reset-password）と除外ホストの判定は従来どおり。
+
