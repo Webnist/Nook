@@ -8,6 +8,7 @@ import { binding, forgetClosed, isSplit, pruneDetached, reconcile, relink, type 
 import { archiveManually, prune, reviewCandidates, snoozeCandidates, ArchiveProtectionError } from './archive';
 import { arrange, followTabStrip, releaseAll, type TabGroupsApi } from './groups';
 import { applyArcImport } from '../domain/arc';
+import { discardTargets } from './discard';
 /** Commands after which the focused window should land on a tab of the current Space. */
 const FOCUS = new Set<Command['type']>(['switch', 'step', 'space-save', 'space-delete']);
 /** Upper bound of unattended closes per sync, keeping one alarm run short. */
@@ -174,6 +175,7 @@ export class Controller {
         case 'relink': relink(s, c.oldId, c.liveId); break;
       }
       if (c.type === 'get') await this.autoArchive(s);
+      if (c.type === 'get' && this.browser.discard) for (const id of discardTargets(s, await this.browser.list(), Date.now())) await this.browser.discard(id).catch(() => undefined);
       if (c.type === 'settings' && this.groups && JSON.parse(previous).settings.hideOtherSpaces && !s.settings.hideOtherSpaces) {
         await releaseAll(await this.browser.list(), this.groups); this.known.clear();
       }

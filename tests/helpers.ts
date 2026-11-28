@@ -21,6 +21,8 @@ export class FakeBrowser implements Browser {
   async get(id: number) { this.beforeGet?.(); const t = this.tabs.find(t => t.id === id); if (!t) throw new Error('No tab'); return structuredClone(t); }
   async create(url = 'chrome://newtab/') { this.created.push(url); const t = tab(Math.max(0, ...this.tabs.map(t => t.id)) + 1, { url, active: true }); this.tabs.forEach(t => { t.active = false; }); this.tabs.push(t); return structuredClone(t); }
   navigated: [number, string][] = [];
+  discarded: number[] = [];
+  async discard(id: number) { this.discarded.push(id); const t = this.tabs.find(t => t.id === id); if (t) t.discarded = true; }
   async activate(id: number) { this.activated.push(id); }
   async navigate(id: number, url: string) { this.navigated.push([id, url]); const t = this.tabs.find(t => t.id === id); if (t) t.url = url; }
   async remove(id: number) { this.onRemove?.(); this.removed.push(id); this.tabs = this.tabs.filter(t => t.id !== id); }

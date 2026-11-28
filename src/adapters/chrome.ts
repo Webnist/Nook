@@ -19,6 +19,7 @@ export const browser: Browser = {
   async create(url, windowId) { return normalize(await chrome.tabs.create({ ...(url ? { url } : {}), ...(windowId !== undefined ? { windowId } : {}), active: true })); },
   async activate(id) { const tab = await chrome.tabs.get(id); await chrome.windows.update(tab.windowId, { focused: true }); await chrome.tabs.update(id, { active: true }); },
   async navigate(id, url) { await chrome.tabs.update(id, { url }); },
+  async discard(id) { await chrome.tabs.discard(id); },
   async remove(id) { await chrome.tabs.remove(id); },
   /** Chrome requires adjacent tabs with the same window, pinned state and group; line them up first. */
   async split(a, b) {

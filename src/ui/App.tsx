@@ -233,7 +233,7 @@ export function App() {
     const due = deadline(s, t);
     const decision = archiveDecision(s, t, actual, now);
     const split = isSplit(actual);
-    const where = `${actual.active ? '使用中 · ' : ''}${windowLabel(live, actual.windowId)}${t.protected ? ' · 保護中' : ''}${split ? ' · 分割ビュー' : ''}`;
+    const where = `${actual.active ? '使用中 · ' : ''}${windowLabel(live, actual.windowId)}${t.protected ? ' · 保護中' : ''}${split ? ' · 分割ビュー' : ''}${actual.discarded ? ' · 休止中（メモリから解放済み）' : ''}`;
     const lastUsed = `最終利用 ${date(s.activity.find(a => a.tabUid === t.id)?.lastActiveAt ?? now)}`;
     const status = block ? `${block} · 整理対象外` : decision.due ? (s.settings.autoArchive ? '期限到来 · 次回の確認で自動アーカイブ' : '期限到来 · 確認待ち（自動では閉じません）') : due ? `整理候補まで ${Math.max(1, Math.ceil((due - now) / 3600000))}時間` : '自動整理は無効';
     const archiveIt = () => confirm('タブをアーカイブ', 'URLを保存してこのタブを閉じます。フォーム入力・未保存の編集・スクロール位置は復元できません。保存が必要な作業を終えたことを確認してください。', { type: 'archive', id: t.id, expectedUrl: t.url, confirmed: true });
@@ -248,7 +248,7 @@ export function App() {
     ];
     const showMenu = openMenu(t.title, items, () => [where, lastUsed, status]);
     const rowZone = zone({ accepts: d => d.kind === 'tabs' && d.id !== t.id, target: t.id, act: (d, after) => ({ type: 'place', kind: 'tabs', id: d.id, spaceId: t.spaceId, folderId: t.folderId, targetId: t.id, after: reversed ? !after : after }) });
-    return <li key={t.id} className={`tab-card row ${actual.active ? 'is-active' : ''}${hintClass(t.id)}`} {...drag('tabs', t.id)} {...rowZone} onContextMenu={showMenu} title={`${t.title}\n${lastUsed}\n${status}`}>
+    return <li key={t.id} className={`tab-card row ${actual.active ? 'is-active' : ''}${actual.discarded ? ' is-sleeping' : ''}${hintClass(t.id)}`} {...drag('tabs', t.id)} {...rowZone} onContextMenu={showMenu} title={`${t.title}\n${lastUsed}\n${status}`}>
       <button className="tab-main" onClick={exec({ type: 'activate', id: t.id })} disabled={busy}>{icon(t.url)}<span className="row-title">{t.title}</span><span className="sr-only"> · {where}</span>{split && <span className="row-badge" aria-hidden="true" title="分割ビュー">◫</span>}{t.protected && <span className="row-badge" aria-hidden="true">🔒</span>}</button>
       <button className="row-tool" aria-label={`${t.title}の操作`} title="操作" onClick={showMenu}><Icon name="more" /></button>
       <button className="row-tool" aria-label={`${t.title}をアーカイブして閉じる`} title={block ? `${block}のため閉じられません` : 'アーカイブして閉じる'} disabled={busy || !!block} onClick={archiveIt}><Icon name="close" /></button>
@@ -410,8 +410,9 @@ function SettingsPanel({ settings, run, pending, confirm, close }: { settings: S
   const [importText, setImportText] = useState('');
   const [fileError, setFileError] = useState('');
   return <>
-    <form onSubmit={e => { const d = formValues(e); const value = { detectionEnabled: d.get('enabled') === 'on', archiveHours: Number(d.get('hours')) as Settings['archiveHours'], retentionDays: Number(d.get('retention')), maxArchive: Number(d.get('max')), excludedHosts: String(d.get('excluded')).split(/\s+/).map(x => x.trim()).filter(Boolean), theme: d.get('theme') as Settings['theme'], swipeThreshold: Number(d.get('swipe')), hideOtherSpaces: d.get('hide') === 'on', autoArchive: d.get('auto') === 'on' }; void run({ type: 'settings', value }).then(result => { if (result) close(); }); }}>
+    <form onSubmit={e => { const d = formValues(e); const value = { detectionEnabled: d.get('enabled') === 'on', archiveHours: Number(d.get('hours')) as Settings['archiveHours'], retentionDays: Number(d.get('retention')), maxArchive: Number(d.get('max')), excludedHosts: String(d.get('excluded')).split(/\s+/).map(x => x.trim()).filter(Boolean), theme: d.get('theme') as Settings['theme'], swipeThreshold: Number(d.get('swipe')), hideOtherSpaces: d.get('hide') === 'on', autoArchive: d.get('auto') === 'on', discardMinutes: Number(d.get('discard')) as Settings['discardMinutes'] }; void run({ type: 'settings', value }).then(result => { if (result) close(); }); }}>
       <label className="check"><input type="checkbox" name="hide" defaultChecked={settings.hideOtherSpaces} />他のSpaceのタブを隠す（タブグループで折りたたむ）</label><p className="hint">操作中のウィンドウで、Spaceごとにタブグループを作って切り替えます。自分で作ったタブグループ・Chromeのピン留め・お気に入りには触れません。無効にするとグループを解除します。</p>
+      <label>他のSpaceのタブをメモリから解放<select name="discard" defaultValue={settings.discardMinutes}><option value={0}>しない</option><option value={5}>5分使わなかったら</option><option value={15}>15分使わなかったら</option><option value={30}>30分使わなかったら</option><option value={60}>1時間使わなかったら</option></select></label><p className="hint">タブを開いたまま中身だけをメモリから外し（Chromeの「タブの破棄」）、動作を軽くします。選ぶと読み込み直すため、入力途中のフォームなどは消えることがあります。今のSpace・使用中・Chromeのピン留め・音声再生中・保護中・お気に入り・分割ビューのタブは対象外です。</p>
       <label className="check"><input type="checkbox" name="enabled" defaultChecked={settings.detectionEnabled} />自動整理の候補検出を有効にする</label><p className="notice">期限を過ぎたタブを候補一覧に追加します。下の自動アーカイブを有効にしない限り、確認なしでは閉じません。</p>
       <label className="check"><input type="checkbox" name="auto" defaultChecked={settings.autoArchive} />候補を確認なしで自動アーカイブする</label><p className="warning">有効にすると、期限を過ぎたタブを確認なしでURLを保存して閉じます。フォーム入力や編集中の内容は失われ、復元できません。使用中・固定・お気に入り・音声再生中・保護中・読み込み中のタブは閉じません。候補検出が有効なときだけ動作します。</p>
       <label>共通の整理期限<select name="hours" defaultValue={settings.archiveHours}><DurationOptions /></select></label><label>履歴の保存日数<input name="retention" type="number" min={1} max={365} required defaultValue={settings.retentionDays} /></label><label>履歴の上限件数<input name="max" type="number" min={1} max={5000} required defaultValue={settings.maxArchive} /></label>

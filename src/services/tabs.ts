@@ -14,6 +14,8 @@ export interface Browser {
   /** Chrome Split View (tabs.createSplit, Chrome 155+). Undefined or throwing when unsupported. */
   split?(a: number, b: number): Promise<void>;
   unsplit?(splitViewId: number): Promise<void>;
+  /** tabs.discard: frees the tab's memory; it stays in the tab strip and reloads when selected. */
+  discard?(id: number): Promise<void>;
 }
 /** tabs.SPLIT_VIEW_ID_NONE */
 export const NO_SPLIT = -1;

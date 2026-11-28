@@ -187,3 +187,5 @@ kbd { font: inherit; font-size: 12px; padding: 1px 6px; border: 1px solid var(--
 .archive-day .section-heading > button { font-size: 12px; min-height: 30px; padding: 2px 8px; }
 .reason { display: inline-block; padding: 0 5px; border-radius: 5px; font-size: 11px; background: var(--tint); color: var(--ink); }
 .reason-expired { background: color-mix(in srgb, var(--collection) 22%, var(--surface)); }
+.row.is-sleeping .row-title { color: var(--muted); }
+.row.is-sleeping .tab-main img { opacity: .6; }

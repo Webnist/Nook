@@ -20,6 +20,8 @@ export const settingsSchema = z.object({
   theme: z.enum(['system', 'light', 'dark']), swipeThreshold: z.number().int().min(60).max(300),
   // Added after v1.0 data existed: defaults keep old stored settings valid.
   hideOtherSpaces: z.boolean().default(false), autoArchive: z.boolean().default(false),
+  /** Minutes unused before a tab of another Space is discarded from memory; 0 = off. */
+  discardMinutes: z.union([z.literal(0), z.literal(5), z.literal(15), z.literal(30), z.literal(60)]).default(0),
 }).strict();
 export const candidateSchema = z.object({ tabUid: id, dueAt: z.number().nonnegative(), detectedAt: z.number().nonnegative() }).strict();
 export const stateSchema = z.object({
@@ -37,7 +39,7 @@ export type ArchiveEntry = State['archive'][number];
 export type Settings = State['settings'];
 export type BrowserTab = { id: number; windowId: number; url: string; title: string; active: boolean; pinned: boolean; audible: boolean; discarded: boolean; incognito: boolean; status?: string; pendingUrl?: string; lastAccessed?: number; openerTabId?: number; groupId?: number; splitViewId?: number; index?: number };
 export type Snapshot = { state: State; live: BrowserTab[]; warning?: string; notice?: string; batchResult?: { closed: number; skipped: number } };
-export const defaults: Settings = { detectionEnabled: false, archiveHours: 12, retentionDays: 30, maxArchive: 500, excludedHosts: [], theme: 'system', swipeThreshold: 120, hideOtherSpaces: false, autoArchive: false };
+export const defaults: Settings = { detectionEnabled: false, archiveHours: 12, retentionDays: 30, maxArchive: 500, excludedHosts: [], theme: 'system', swipeThreshold: 120, hideOtherSpaces: false, autoArchive: false, discardMinutes: 0 };
 export function initialState(now = Date.now()): State {
   const spaceId = crypto.randomUUID();
   return { schemaVersion: 1, revision: 0, updatedAt: now, currentSpaceId: spaceId, spaces: [{ id: spaceId, name: 'ホーム', icon: '◈', color: 'blue', archiveHours: null }], folders: [], pins: [], favorites: [], tabs: [], activity: [], archive: [], candidates: [], settings: { ...defaults } };
