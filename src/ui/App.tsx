@@ -14,6 +14,11 @@ import { ContextMenu, type MenuEntry, type MenuState } from './ContextMenu';
 import { Icon } from './Icon';
 
 type Editor = { kind: 'space'; value?: Space } | { kind: 'folder'; value?: Folder } | { kind: 'delete-space'; space: Space } | { kind: 'confirm'; title: string; text: string; command: Command } | { kind: 'settings' };
+/** What is being dragged inside the panel. */
+type Drag = { kind: 'tabs' | 'pins' | 'folders' | 'favorites' | 'spaces'; id: string };
+/** The kind travels in the MIME type: only types (not data) are readable during dragover. */
+const DRAG_PREFIX = 'application/x-nook-';
+const DRAG_KINDS: Drag['kind'][] = ['tabs', 'pins', 'folders', 'favorites', 'spaces'];
 type View = 'candidates' | 'tabs' | 'archive' | 'search' | 'recovery';
 const colors = { blue: '青', purple: '紫', green: '緑', orange: '橙', pink: '桃', grey: '灰' };
 const durations = [[0, '無効'], [1, '1時間'], [6, '6時間'], [12, '12時間'], [24, '24時間'], [168, '7日']] as const;
@@ -46,6 +51,8 @@ export function App() {
   const [announcement, setAnnouncement] = useState('');
   const [operationNotice, setOperationNotice] = useState('');
   const [menu, setMenu] = useState<MenuState>();
+  const [dragging, setDragging] = useState<Drag>();
+  const [hint, setHint] = useState<{ id: string; after: boolean }>();
   const shell = useRef<HTMLDivElement>(null);
   const accept = useCallback((data: Snapshot | string) => {
     if (typeof data !== 'string') setSnapshot(old => !old || data.state.updatedAt > old.state.updatedAt || (data.state.updatedAt === old.state.updatedAt && data.state.revision >= old.state.revision) ? data : old);
@@ -99,14 +106,54 @@ export function App() {
   const favoriteIds = new Set(s.favorites.map(f => f.tabUid));
   const spaceTabs = open.filter(t => t.spaceId === space.id && !favoriteIds.has(t.id));
   const pinnedIds = new Set(s.pins.map(p => p.tabUid));
-  const createdAt = (t: Assignment) => s.activity.find(a => a.tabUid === t.id)?.observedAt ?? 0;
-  const today = spaceTabs.filter(t => !t.folderId && !pinnedIds.has(t.id)).sort((a, b) => createdAt(b) - createdAt(a));
+  // Newest first: new tabs are appended to the stored list, so Today shows it reversed (drag order is kept).
+  const today = spaceTabs.filter(t => !t.folderId && !pinnedIds.has(t.id)).reverse();
   const matches = (title: string, url = '', spaceId = '', folderId = '') => `${title} ${url} ${s.spaces.find(x => x.id === spaceId)?.name ?? ''} ${s.folders.find(x => x.id === folderId)?.name ?? ''}`.toLowerCase().includes(query.toLowerCase().trim());
   const busy = !!pending;
   const exec = (c: Command) => () => { void run(c); };
   const order = (kind: 'spaces' | 'folders' | 'tabs' | 'pins' | 'favorites', id: string) => <span className="order"><button type="button" disabled={busy} aria-label="上へ移動" title="上へ移動" onClick={exec({ type: 'reorder', kind, id, delta: -1 })}>↑</button><button type="button" disabled={busy} aria-label="下へ移動" title="下へ移動" onClick={exec({ type: 'reorder', kind, id, delta: 1 })}>↓</button></span>;
-  const drag = (kind: 'tabs' | 'pins', id: string) => (e: React.DragEvent) => { e.dataTransfer.setData('application/x-nook', JSON.stringify({ kind, id })); e.dataTransfer.effectAllowed = 'move'; };
-  const drop = (folderId?: string) => (e: React.DragEvent) => { e.preventDefault(); try { const data = JSON.parse(e.dataTransfer.getData('application/x-nook')); if ((data.kind === 'tabs' || data.kind === 'pins') && typeof data.id === 'string') void run({ type: 'move', kind: data.kind, id: data.id, spaceId: space.id, folderId }); } catch { setError('移動する項目を読み取れませんでした'); } };
+  const drag = (kind: Drag['kind'], id: string) => ({
+    draggable: true,
+    // The state update is deferred: changing the page during dragstart can make Chrome cancel the drag.
+    onDragStart: (e: React.DragEvent) => { e.stopPropagation(); e.dataTransfer.setData(DRAG_PREFIX + kind, id); e.dataTransfer.effectAllowed = 'move'; setTimeout(() => setDragging({ kind, id }), 0); },
+    onDragEnd: () => { setDragging(undefined); setHint(undefined); },
+  });
+  /** The dragged item, from the event itself; the id is known on drop (and from state while dragging). */
+  const peek = (e: React.DragEvent): Drag | undefined => {
+    const type = [...e.dataTransfer.types].find(t => t.startsWith(DRAG_PREFIX));
+    const kind = type?.slice(DRAG_PREFIX.length) as Drag['kind'] | undefined;
+    if (!type || !kind || !DRAG_KINDS.includes(kind)) return undefined;
+    const id = e.type === 'drop' ? e.dataTransfer.getData(type) : dragging?.kind === kind ? dragging.id : '';
+    return { kind, id };
+  };
+  /** Before/after the middle of the element under the pointer. */
+  const side = (e: React.DragEvent, horizontal?: boolean) => { const r = e.currentTarget.getBoundingClientRect(); return horizontal ? e.clientX > r.left + r.width / 2 : e.clientY > r.top + r.height / 2; };
+  const hintClass = (id: string) => hint?.id === id ? (hint.after ? ' drop-after' : ' drop-before') : '';
+  /**
+   * Drop zone. A row zone (target) inserts next to that row and shows a line; a container zone appends.
+   * Zones that do not accept the drag let the event bubble to the enclosing container.
+   */
+  const zone = (o: { accepts: (d: Drag) => boolean; target?: string; horizontal?: boolean; act: (d: Drag, after: boolean) => Command | undefined }) => ({
+    onDragOver: (e: React.DragEvent) => {
+      const d = peek(e); if (!d || !o.accepts(d)) return;
+      e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'move';
+      const next = o.target ? { id: o.target, after: side(e, o.horizontal) } : undefined;
+      setHint(h => h?.id === next?.id && h?.after === next?.after ? h : next);
+    },
+    onDrop: (e: React.DragEvent) => {
+      const d = peek(e); if (!d || !d.id || !o.accepts(d)) return;
+      e.preventDefault(); e.stopPropagation();
+      const c = o.act(d, o.target ? side(e, o.horizontal) : true);
+      setDragging(undefined); setHint(undefined);
+      if (c) void run(c);
+    },
+  });
+  const isRow = (d: Drag) => d.kind === 'tabs' || d.kind === 'pins';
+  /** Container drops: into a folder (end), or into the Space root of the pinned area (tabs become pins). */
+  const intoFolder = (f: Folder) => zone({ accepts: isRow, act: d => ({ type: 'place', kind: d.kind as 'tabs' | 'pins', id: d.id, spaceId: f.spaceId, folderId: f.id, after: true }) });
+  const intoPinned = zone({ accepts: isRow, act: d => ({ type: 'place', kind: d.kind as 'tabs' | 'pins', id: d.id, spaceId: space.id, after: true, ...(d.kind === 'tabs' ? { asPin: true as const } : {}) }) });
+  /** Today is shown newest first; appending there means "below the oldest row", i.e. before it in storage. */
+  const intoToday = zone({ accepts: d => d.kind === 'tabs', act: d => { const last = today[Math.min(today.length, limit) - 1]; return last?.id === d.id ? undefined : { type: 'place', kind: 'tabs', id: d.id, spaceId: space.id, targetId: last?.id, after: false }; } });
   const copy = (url: string) => { void navigator.clipboard.writeText(url).then(() => { setOperationNotice('URLをコピーしました'); setAnnouncement('URLをコピーしました'); }).catch(() => setError('URLをコピーできませんでした')); };
   const switchTo = (id: string): Promise<Snapshot | string | undefined> => { setView('tabs'); setLimit(150); return id === space.id ? Promise.resolve(snapshot) : run({ type: 'switch', spaceId: id }); };
   /** Opens a context menu at the pointer, or under the element when opened from a button or the keyboard. */
@@ -125,9 +172,10 @@ export function App() {
       ...s.folders.filter(f => f.spaceId === item.spaceId && f.id !== item.folderId).map(f => ({ label: f.name, onSelect: exec({ type: 'move', kind, id: item.id, spaceId: item.spaceId, folderId: f.id }) })),
     ]),
   ];
-  const orderItems = (kind: 'spaces' | 'folders' | 'tabs' | 'pins' | 'favorites', id: string, [up, down] = ['上へ移動', '下へ移動']): MenuEntry[] => [
-    { label: up, onSelect: exec({ type: 'reorder', kind, id, delta: -1 }) },
-    { label: down, onSelect: exec({ type: 'reorder', kind, id, delta: 1 }) },
+  /** flip: the list is shown in reverse of the stored order (Today). */
+  const orderItems = (kind: 'spaces' | 'folders' | 'tabs' | 'pins' | 'favorites', id: string, [up, down] = ['上へ移動', '下へ移動'], flip = false): MenuEntry[] => [
+    { label: up, onSelect: exec({ type: 'reorder', kind, id, delta: flip ? 1 : -1 }) },
+    { label: down, onSelect: exec({ type: 'reorder', kind, id, delta: flip ? -1 : 1 }) },
   ];
   const spaceItems = (x: Space): MenuEntry[] => [
     ...(x.id !== space.id ? [{ label: 'このSpaceに切り替え', onSelect: () => void switchTo(x.id) }] : []),
@@ -154,7 +202,7 @@ export function App() {
     return other && !isSplit(other) && other.pinned === actual.pinned ? [{ label: x.title || x.url, onSelect: exec({ type: 'split', id: t.id, withId: x.id }) }] : [];
   }).slice(0, 40);
   const icon = (url: string) => url ? <img src={favicon(url)} alt="" width="16" height="16" /> : <span className="blank-icon" aria-hidden="true" />;
-  const tabRow = (t: Assignment) => {
+  const tabRow = (t: Assignment, reversed = false) => {
     const actual = live.find(x => x.id === t.tabId)!;
     const block = closeBlock(s, t, actual);
     const due = deadline(s, t);
@@ -169,12 +217,13 @@ export function App() {
       { label: 'お気に入りに追加', disabled: !t.url || s.favorites.length >= 100, onSelect: exec({ type: 'favorite', id: t.id }) },
       { label: t.protected ? '保護を解除' : '保護する', onSelect: exec({ type: 'protect', id: t.id, value: !t.protected }) },
       ...(splitSupported ? [split ? { label: '分割ビューを解除', onSelect: exec({ type: 'unsplit', id: t.id }) } : sub('分割ビューで並べる', pairable(t, actual))] : []),
-      SEP, ...moveTo('tabs', t), ...orderItems('tabs', t.id), SEP,
+      SEP, ...moveTo('tabs', t), ...orderItems('tabs', t.id, undefined, reversed), SEP,
       { label: 'URLをコピー', disabled: !t.url, onSelect: () => copy(t.url) },
       { label: 'アーカイブして閉じる…', danger: true, disabled: !!block, onSelect: archiveIt },
     ];
     const showMenu = openMenu(t.title, items, () => [where, lastUsed, status]);
-    return <li key={t.id} className={`tab-card row ${actual.active ? 'is-active' : ''}`} draggable onDragStart={drag('tabs', t.id)} onContextMenu={showMenu} title={`${t.title}\n${lastUsed}\n${status}`}>
+    const rowZone = zone({ accepts: d => d.kind === 'tabs' && d.id !== t.id, target: t.id, act: (d, after) => ({ type: 'place', kind: 'tabs', id: d.id, spaceId: t.spaceId, folderId: t.folderId, targetId: t.id, after: reversed ? !after : after }) });
+    return <li key={t.id} className={`tab-card row ${actual.active ? 'is-active' : ''}${hintClass(t.id)}`} {...drag('tabs', t.id)} {...rowZone} onContextMenu={showMenu} title={`${t.title}\n${lastUsed}\n${status}`}>
       <button className="tab-main" onClick={exec({ type: 'activate', id: t.id })} disabled={busy}>{icon(t.url)}<span className="row-title">{t.title}</span><span className="sr-only"> · {where}</span>{split && <span className="row-badge" aria-hidden="true" title="分割ビュー">◫</span>}{t.protected && <span className="row-badge" aria-hidden="true">🔒</span>}</button>
       <button className="row-tool" aria-label={`${t.title}の操作`} title="操作" onClick={showMenu}><Icon name="more" /></button>
       <button className="row-tool" aria-label={`${t.title}をアーカイブして閉じる`} title={block ? `${block}のため閉じられません` : 'アーカイブして閉じる'} disabled={busy || !!block} onClick={archiveIt}><Icon name="close" /></button>
@@ -190,7 +239,8 @@ export function App() {
       { label: '固定を解除', danger: true, onSelect: exec({ type: 'unpin', id: p.id }) },
     ];
     const showMenu = openMenu(p.title, items, () => [bound ? '固定 · 開いています' : '固定 · 閉じています', p.url]);
-    return <li className={`pin-card row ${active ? 'is-active' : ''} ${bound ? '' : 'is-closed'}`} key={p.id} draggable onDragStart={drag('pins', p.id)} onContextMenu={showMenu} title={`${p.title}\n${p.url}`}>
+    const rowZone = zone({ accepts: d => isRow(d) && d.id !== p.id && d.id !== p.tabUid, target: p.id, act: (d, after) => ({ type: 'place', kind: d.kind as 'tabs' | 'pins', id: d.id, spaceId: p.spaceId, folderId: p.folderId, targetId: p.id, after, ...(d.kind === 'tabs' ? { asPin: true as const } : {}) }) });
+    return <li className={`pin-card row ${active ? 'is-active' : ''} ${bound ? '' : 'is-closed'}${hintClass(p.id)}`} key={p.id} {...drag('pins', p.id)} {...rowZone} onContextMenu={showMenu} title={`${p.title}\n${p.url}`}>
       <button className="tab-main" disabled={busy} onClick={exec({ type: 'open-pin', id: p.id })}>{icon(p.url)}<span className="row-title">{p.title}</span><span className="sr-only"> · 固定 · {bound ? '開いています' : 'URLから開く'}</span></button>
       <button className="row-tool" aria-label={`${p.title}の操作`} title="操作" onClick={showMenu}><Icon name="more" /></button>
     </li>;
@@ -205,12 +255,13 @@ export function App() {
       { label: 'フォルダを削除…', danger: true, onSelect: () => confirm('コレクションを削除', '内容はSpace直下へ移します。タブは閉じません。', { type: 'folder-delete', id: f.id }) },
     ];
     const showMenu = openMenu(f.name, items);
-    return <section className={`folder accent-${f.color}`} key={f.id} onDragOver={e => e.preventDefault()} onDrop={drop(f.id)} aria-label={f.name}>
-      <div className="folder-heading row" onContextMenu={showMenu}>
+    const headingZone = zone({ accepts: d => d.kind === 'folders' && d.id !== f.id, target: f.id, act: (d, after) => ({ type: 'position', kind: 'folders', id: d.id, targetId: f.id, after }) });
+    return <section className={`folder accent-${f.color}`} key={f.id} {...intoFolder(f)} aria-label={f.name}>
+      <div className={`folder-heading row${hintClass(f.id)}`} {...drag('folders', f.id)} {...headingZone} onContextMenu={showMenu}>
         <button className="tab-main" aria-expanded={!f.collapsed} onClick={exec({ type: 'folder-save', ...f, collapsed: !f.collapsed })}><span className="caret" aria-hidden="true">{f.collapsed ? '▸' : '▾'}</span><span className="folder-icon" aria-hidden="true">{f.kind === 'folder' ? '▧' : '◉'}</span><span className="row-title">{f.name}</span><span className="count">{tabs.length + pins.length}</span></button>
         <button className="row-tool" aria-label={`${f.name}の操作`} title="操作" onClick={showMenu}><Icon name="more" /></button>
       </div>
-      {!f.collapsed && <ul className="cards rows folder-items">{pins.map(pinRow)}{tabs.slice(0, limit).map(tabRow)}{!pins.length && !tabs.length && <li className="folder-empty">ここへドラッグ</li>}</ul>}
+      {!f.collapsed && <ul className="cards rows folder-items">{pins.map(p => pinRow(p))}{tabs.slice(0, limit).map(t => tabRow(t))}{!pins.length && !tabs.length && <li className="folder-empty">ここへドラッグ</li>}</ul>}
     </section>;
   };
   const submit = async (e: FormEvent<HTMLFormElement>) => {
@@ -231,7 +282,7 @@ export function App() {
       <button className="icon-button" aria-label="設定を開く" title="設定" onClick={() => setEditor({ kind: 'settings' })}><Icon name="settings" /></button>
       {chromeRuntime && <button className="icon-button" aria-label="パネルを閉じる" title="パネルを閉じる（ツールバーのアイコンか Alt+Shift+S で再表示）" onClick={() => void closePanel()}><Icon name="sidebar" /></button>}
     </header>
-    {s.favorites.length > 0 && <section className="favorites" aria-labelledby="favorites-title"><h2 id="favorites-title" className="sr-only">お気に入り</h2>
+    {s.favorites.length > 0 && <section className="favorites" aria-labelledby="favorites-title" {...zone({ accepts: d => d.kind === 'tabs', act: d => ({ type: 'favorite', id: d.id }) })}><h2 id="favorites-title" className="sr-only">お気に入り</h2>
       <ul className="favorite-grid">{s.favorites.map(f => {
         const bound = open.find(t => t.id === f.tabUid);
         const active = bound !== undefined && live.some(x => x.id === bound.tabId && x.active);
@@ -241,7 +292,8 @@ export function App() {
           { label: 'URLをコピー', onSelect: () => copy(f.url) },
           { label: 'お気に入りから外す', danger: true, onSelect: exec({ type: 'unfavorite', id: f.id }) },
         ];
-        return <li key={f.id}><button className={`favorite ${bound ? 'is-open' : ''} ${active ? 'is-active' : ''}`} title={`${f.title}\n右クリックで操作`} aria-label={`${f.title}（お気に入り）を開く`} disabled={busy} onClick={exec({ type: 'open-favorite', id: f.id })} onContextMenu={openMenu(f.title, items, () => [f.url])}><img src={favicon(f.url)} alt="" width="20" height="20" /></button></li>;
+        const tileZone = zone({ accepts: d => d.kind === 'favorites' && d.id !== f.id, target: f.id, horizontal: true, act: (d, after) => ({ type: 'position', kind: 'favorites', id: d.id, targetId: f.id, after }) });
+        return <li key={f.id}><button className={`favorite ${bound ? 'is-open' : ''} ${active ? 'is-active' : ''}${hintClass(f.id)}`} {...drag('favorites', f.id)} {...tileZone} title={`${f.title}\n右クリックで操作`} aria-label={`${f.title}（お気に入り）を開く`} disabled={busy} onClick={exec({ type: 'open-favorite', id: f.id })} onContextMenu={openMenu(f.title, items, () => [f.url])}><img src={favicon(f.url)} alt="" width="20" height="20" /></button></li>;
       })}</ul>
     </section>}
     {snapshot.warning && <p className="warning" role="status">{snapshot.warning}</p>}
@@ -253,15 +305,15 @@ export function App() {
       {view === 'candidates' && <Candidates snapshot={snapshot} now={now} pending={busy} run={run} confirm={confirm} />}
       {view === 'tabs' && <>
         {(s.candidates.length > 0 || s.settings.detectionEnabled) && <button className="review-banner" onClick={() => setView('candidates')}>アーカイブ候補を確認 <span className="count">{s.candidates.length}</span></button>}
-        <section aria-labelledby="pinned-title"><div className="section-heading"><h2 id="pinned-title">固定</h2><button className="icon-button small" aria-label="フォルダを作成" title="フォルダを作成" onClick={() => setEditor({ kind: 'folder' })}><Icon name="plus" /></button></div>
-          <ul className="cards rows">{s.pins.filter(p => p.spaceId === space.id && !p.folderId).map(pinRow)}</ul>
+        <section aria-labelledby="pinned-title" {...intoPinned}><div className="section-heading"><h2 id="pinned-title">固定</h2><button className="icon-button small" aria-label="フォルダを作成" title="フォルダを作成" onClick={() => setEditor({ kind: 'folder' })}><Icon name="plus" /></button></div>
+          <ul className="cards rows">{s.pins.filter(p => p.spaceId === space.id && !p.folderId).map(p => pinRow(p))}</ul>
           {s.folders.filter(f => f.spaceId === space.id).map(folderSection)}
           {!s.pins.some(p => p.spaceId === space.id) && !s.folders.some(f => f.spaceId === space.id) && <p className="empty">タブを右クリックして「固定する」。<br />いつも使うページをここに置けます。</p>}
         </section>
         <hr className="today-divider" />
-        <section aria-labelledby="tabs-title" onDragOver={e => e.preventDefault()} onDrop={drop()}><div className="section-heading"><h2 id="tabs-title">今日 <span className="count">{today.length}</span></h2></div>
+        <section aria-labelledby="tabs-title" {...intoToday}><div className="section-heading"><h2 id="tabs-title">今日 <span className="count">{today.length}</span></h2></div>
           <button className="new-tab-row" disabled={busy} onClick={exec({ type: 'new-tab', spaceId: space.id })}><Icon name="plus" />新しいタブ</button>
-          <ul className="cards rows">{today.slice(0, limit).map(tabRow)}</ul>
+          <ul className="cards rows">{today.slice(0, limit).map(t => tabRow(t, true))}</ul>
           {today.length > limit && <button className="more-link" onClick={() => setLimit(limit + 150)}>さらに150件表示</button>}
         </section>
         {missing.length > 0 && <button className="recovery-link" onClick={() => setView('recovery')}>復旧候補 {missing.length}件を確認</button>}
@@ -278,7 +330,7 @@ export function App() {
     </main>
     <footer className="space-bar">
       <button className="icon-button" aria-label="アーカイブ" title="アーカイブと復旧" aria-current={view === 'archive' || view === 'recovery' ? 'page' : undefined} onClick={() => { setView('archive'); setLimit(150); }}><Icon name="archive" /></button>
-      <nav aria-label="Space一覧"><ul>{s.spaces.map(x => <li key={x.id}><button className={`space-dot accent-${x.color}`} aria-label={`${x.name}へ切り替え`} aria-current={x.id === space.id ? 'true' : undefined} title={`${x.name}\n右クリックで操作`} disabled={busy} onClick={() => void switchTo(x.id)} onContextMenu={openMenu(x.name, () => spaceItems(x))}><SpaceIcon space={x} /></button></li>)}</ul></nav>
+      <nav aria-label="Space一覧"><ul>{s.spaces.map(x => <li key={x.id}><button className={`space-dot accent-${x.color}${hintClass(x.id)}`} {...drag('spaces', x.id)} {...zone({ accepts: d => (d.kind === 'spaces' && d.id !== x.id) || isRow(d), target: x.id, horizontal: true, act: (d, after) => d.kind === 'spaces' ? { type: 'position', kind: 'spaces', id: d.id, targetId: x.id, after } : { type: 'move', kind: d.kind as 'tabs' | 'pins', id: d.id, spaceId: x.id } })} aria-label={`${x.name}へ切り替え`} aria-current={x.id === space.id ? 'true' : undefined} title={`${x.name}\n右クリックで操作`} disabled={busy} onClick={() => void switchTo(x.id)} onContextMenu={openMenu(x.name, () => spaceItems(x))}><SpaceIcon space={x} /></button></li>)}</ul></nav>
       <button className="icon-button" aria-label="新しいSpace" title="新しいSpace" onClick={() => setEditor({ kind: 'space' })}><Icon name="plus" /></button>
     </footer>
     {menu && <ContextMenu menu={menu} close={closeMenu} />}

@@ -19,6 +19,9 @@ export const commandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('folder-save'), id: id.optional(), spaceId: id, name, kind: z.enum(['folder', 'group']), color, collapsed: z.boolean() }).strict(),
   z.object({ type: z.literal('folder-delete'), id }).strict(),
   z.object({ type: z.literal('move'), kind: z.enum(['tabs', 'pins']), id, spaceId: id, folderId: id.optional() }).strict(),
+  /** Drag and drop: move into a Space/folder and put it before/after targetId (end when absent). asPin pins a dragged tab. */
+  z.object({ type: z.literal('place'), kind: z.enum(['tabs', 'pins']), id, spaceId: id, folderId: id.optional(), targetId: id.optional(), after: z.boolean(), asPin: z.literal(true).optional() }).strict(),
+  z.object({ type: z.literal('position'), kind: z.enum(['spaces', 'folders', 'favorites']), id, targetId: id, after: z.boolean() }).strict(),
   z.object({ type: z.literal('protect'), id, value: z.boolean() }).strict(),
   z.object({ type: z.literal('pin'), id }).strict(),
   z.object({ type: z.literal('unpin'), id }).strict(),

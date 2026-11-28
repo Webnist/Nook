@@ -272,3 +272,18 @@ test('Chrome Split View pairs two tabs from the panel menu and unsplits them', a
   await expect.poll(async () => (await split()).every(x => x === undefined || x === -1)).toBe(true);
   await a.page.close(); await b.page.close();
 });
+test('drag and drop reorders Today, pins by dropping on the pinned area and keeps tabs open', async () => {
+  const a = await createFixture(); await a.page.evaluate(() => { document.title = '並べ替え古'; });
+  const b = await createFixture(); await b.page.evaluate(() => { document.title = '並べ替え新'; });
+  await expect.poll(async () => (await snapshot()).state.tabs.filter(t => ['並べ替え古', '並べ替え新'].includes(t.title)).length).toBe(2);
+  const titles = () => panel.locator('section[aria-labelledby="tabs-title"] .tab-card .row-title').allTextContents();
+  await expect.poll(async () => (await titles()).filter(t => t.startsWith('並べ替え'))).toEqual(['並べ替え新', '並べ替え古']);
+  const row = (name: string) => panel.locator('.tab-card').filter({ hasText: name });
+  await row('並べ替え古').dragTo(row('並べ替え新'), { targetPosition: { x: 40, y: 3 } });
+  await expect.poll(async () => (await titles()).filter(t => t.startsWith('並べ替え'))).toEqual(['並べ替え古', '並べ替え新']);
+  await row('並べ替え新').dragTo(panel.getByRole('heading', { name: '固定', exact: true }));
+  await expect(panel.locator('.pin-card').filter({ hasText: '並べ替え新' })).toBeVisible();
+  expect((await snapshot()).state.pins.some(p => p.tabUid === b.tab.id)).toBe(true);
+  expect(a.page.isClosed()).toBe(false); expect(b.page.isClosed()).toBe(false);
+  await a.page.close(); await b.page.close();
+});

@@ -1,6 +1,22 @@
 import type { Command } from './commands';
 import type { Space, State } from './model';
 import { storableUrl, redact } from './privacy';
+/** Moves a tab or pin (and its bound pin/tab) into a Space, optionally into one of its folders. */
+function moveItem(s: State, kind: 'tabs' | 'pins', id: string, spaceId: string, folderId?: string): void {
+  requireItem(s.spaces, spaceId);
+  if (folderId && requireItem(s.folders, folderId).spaceId !== spaceId) throw new Error('フォルダのSpaceが不正です');
+  const item = requireItem<{ id: string; spaceId: string; folderId?: string }>(s[kind], id);
+  Object.assign(item, { spaceId, folderId });
+  if (kind === 'tabs') for (const p of s.pins.filter(p => p.tabUid === id)) Object.assign(p, { spaceId, folderId });
+  else { const pin = requireItem(s.pins, id); if (pin.tabUid) Object.assign(requireItem(s.tabs, pin.tabUid), { spaceId, folderId }); }
+}
+/** Takes the item out and puts it right before/after targetId, or at the end without a target. */
+function reposition(list: { id: string }[], id: string, targetId: string | undefined, after: boolean): void {
+  const from = list.findIndex(x => x.id === id); if (from < 0) return;
+  const [item] = list.splice(from, 1);
+  const to = targetId === undefined ? -1 : list.findIndex(x => x.id === targetId);
+  if (to < 0) list.push(item); else list.splice(after ? to + 1 : to, 0, item);
+}
 export function requireItem<T extends { id: string }>(items: T[], id: string): T {
   const item = items.find(x => x.id === id);
   if (!item) throw new Error('対象が見つかりません。最新の状態を確認してください。');
@@ -55,13 +71,29 @@ export function mutate(s: State, c: Command): boolean {
       requireItem(s.folders, c.id); s.folders = s.folders.filter(f => f.id !== c.id);
       for (const item of [...s.tabs, ...s.pins, ...s.archive]) if (item.folderId === c.id) delete item.folderId;
       break;
-    case 'move': {
-      requireItem(s.spaces, c.spaceId);
-      if (c.folderId && requireItem(s.folders, c.folderId).spaceId !== c.spaceId) throw new Error('フォルダのSpaceが不正です');
-      const item = requireItem<{ id: string; spaceId: string; folderId?: string }>(s[c.kind], c.id);
-      Object.assign(item, { spaceId: c.spaceId, folderId: c.folderId });
-      if (c.kind === 'tabs') for (const p of s.pins.filter(p => p.tabUid === c.id)) Object.assign(p, { spaceId: c.spaceId, folderId: c.folderId });
-      else { const pin = requireItem(s.pins, c.id); if (pin.tabUid) Object.assign(requireItem(s.tabs, pin.tabUid), { spaceId: c.spaceId, folderId: c.folderId }); }
+    case 'move': moveItem(s, c.kind, c.id, c.spaceId, c.folderId); break;
+    case 'place': {
+      moveItem(s, c.kind, c.id, c.spaceId, c.folderId);
+      let kind = c.kind; let id = c.id;
+      if (c.asPin) {
+        if (c.kind !== 'tabs') throw new Error('固定できるのはタブです');
+        const t = requireItem(s.tabs, c.id);
+        if (!storableUrl(t.url, s.settings)) throw new Error('このURLは保存対象外です');
+        let pin = s.pins.find(p => p.tabUid === t.id);
+        if (!pin) { pin = { id: crypto.randomUUID(), tabUid: t.id, spaceId: t.spaceId, folderId: t.folderId, title: t.title, url: t.url }; s.pins.push(pin); }
+        kind = 'pins'; id = pin.id;
+      }
+      const list: { id: string; spaceId: string; folderId?: string }[] = s[kind];
+      // A target outside the destination (other Space/folder, or gone) just appends.
+      const target = list.find(x => x.id === c.targetId && x.id !== id && x.spaceId === c.spaceId && x.folderId === c.folderId);
+      reposition(list, id, target?.id, c.after);
+      break;
+    }
+    case 'position': {
+      const list: { id: string; spaceId?: string }[] = s[c.kind];
+      const item = requireItem(list, c.id); const target = requireItem(list, c.targetId);
+      if (item.spaceId !== target.spaceId) throw new Error('別のSpaceのフォルダとは並べ替えできません');
+      if (item !== target) reposition(list, c.id, c.targetId, c.after);
       break;
     }
     case 'protect': requireItem(s.tabs, c.id).protected = c.value; break;

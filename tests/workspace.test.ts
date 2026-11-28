@@ -91,3 +91,56 @@ describe('Lifecycle and reconciliation', () => {
     expect(s.tabs.map(t => t.id)).toEqual(ids); expect(performance.now() - start).toBeLessThan(2000); validateState(s);
   });
 });
+
+describe('Drag and drop placement', () => {
+  const setup = () => {
+    const s = initialState(); const space = s.spaces[0].id;
+    reconcile(s, [1, 2, 3, 4].map(i => tab(i, { url: `https://example.org/${i}` })), crypto.randomUUID(), 1000);
+    mutate(s, { type: 'folder-save', spaceId: space, name: 'A', kind: 'folder', color: 'blue', collapsed: false });
+    mutate(s, { type: 'folder-save', spaceId: space, name: 'B', kind: 'folder', color: 'green', collapsed: false });
+    const [a, b] = s.folders; const ids = s.tabs.map(t => t.id);
+    return { s, space, a, b, ids };
+  };
+  it('puts a tab before or after a target, and appends without one', () => {
+    const { s, space, ids } = setup();
+    mutate(s, { type: 'place', kind: 'tabs', id: ids[3], spaceId: space, targetId: ids[0], after: false });
+    expect(s.tabs.map(t => t.id)).toEqual([ids[3], ids[0], ids[1], ids[2]]);
+    mutate(s, { type: 'place', kind: 'tabs', id: ids[3], spaceId: space, targetId: ids[1], after: true });
+    expect(s.tabs.map(t => t.id)).toEqual([ids[0], ids[1], ids[3], ids[2]]);
+    mutate(s, { type: 'place', kind: 'tabs', id: ids[0], spaceId: space, after: true });
+    expect(s.tabs.at(-1)!.id).toBe(ids[0]);
+  });
+  it('moves into a folder, ignoring a target that lives elsewhere', () => {
+    const { s, space, a, ids } = setup();
+    mutate(s, { type: 'place', kind: 'tabs', id: ids[0], spaceId: space, folderId: a.id, targetId: ids[2], after: false });
+    expect(s.tabs.find(t => t.id === ids[0])!.folderId).toBe(a.id);
+    expect(s.tabs.at(-1)!.id).toBe(ids[0]);
+  });
+  it('pins a dragged tab next to an existing pin, once', () => {
+    const { s, space, ids } = setup();
+    mutate(s, { type: 'pin', id: ids[0] });
+    mutate(s, { type: 'place', kind: 'tabs', id: ids[1], spaceId: space, targetId: s.pins[0].id, after: false, asPin: true });
+    expect(s.pins.map(p => p.tabUid)).toEqual([ids[1], ids[0]]);
+    mutate(s, { type: 'place', kind: 'tabs', id: ids[1], spaceId: space, after: true, asPin: true });
+    expect(s.pins.map(p => p.tabUid)).toEqual([ids[0], ids[1]]);
+    s.tabs[2].url = 'chrome://settings';
+    expect(() => mutate(s, { type: 'place', kind: 'tabs', id: ids[2], spaceId: space, after: true, asPin: true })).toThrow('保存対象外');
+  });
+  it('reorders folders, favorites and Spaces by position', () => {
+    const { s, a, b, ids } = setup();
+    mutate(s, { type: 'position', kind: 'folders', id: b.id, targetId: a.id, after: false });
+    expect(s.folders.map(f => f.name)).toEqual(['B', 'A']);
+    mutate(s, { type: 'favorite', id: ids[0] }); mutate(s, { type: 'favorite', id: ids[1] });
+    mutate(s, { type: 'position', kind: 'favorites', id: s.favorites[1].id, targetId: s.favorites[0].id, after: false });
+    expect(s.favorites.map(f => f.tabUid)).toEqual([ids[1], ids[0]]);
+    mutate(s, { type: 'space-save', name: '仕事', icon: '◎', color: 'purple', archiveHours: null });
+    mutate(s, { type: 'position', kind: 'spaces', id: s.spaces[1].id, targetId: s.spaces[0].id, after: false });
+    expect(s.spaces.map(x => x.name)).toEqual(['仕事', 'ホーム']);
+  });
+  it('refuses to order folders across Spaces', () => {
+    const { s, a } = setup();
+    mutate(s, { type: 'space-save', name: '別', icon: '◎', color: 'purple', archiveHours: null });
+    mutate(s, { type: 'folder-save', spaceId: s.currentSpaceId, name: 'C', kind: 'folder', color: 'blue', collapsed: false });
+    expect(() => mutate(s, { type: 'position', kind: 'folders', id: s.folders[2].id, targetId: a.id, after: true })).toThrow('別のSpace');
+  });
+});

@@ -167,3 +167,9 @@ code { font-size: 11px; overflow-wrap: anywhere; }
 .image-field label { margin-top: 0; }
 .image-preview { display: grid; place-items: center; width: 48px; height: 48px; flex-shrink: 0; border: 1px solid var(--line); border-radius: 10px; color: var(--muted); background: var(--surface); }
 .image-preview img { border-radius: 8px; }
+/* Drag and drop: an accent line where the item will land */
+.drop-before { box-shadow: inset 0 2px 0 var(--accent) !important; }
+.drop-after { box-shadow: inset 0 -2px 0 var(--accent) !important; }
+.favorite.drop-before, .space-dot.drop-before { box-shadow: inset 2px 0 0 var(--accent) !important; }
+.favorite.drop-after, .space-dot.drop-after { box-shadow: inset -2px 0 0 var(--accent) !important; }
+.row[draggable='true'], .favorite[draggable='true'], .space-dot[draggable='true'] { -webkit-user-drag: element; }
