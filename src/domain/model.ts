@@ -21,7 +21,7 @@ export const settingsSchema = z.object({
   // Added after v1.0 data existed: defaults keep old stored settings valid.
   hideOtherSpaces: z.boolean().default(false), autoArchive: z.boolean().default(false),
   /** Minutes unused before a tab of another Space is discarded from memory; 0 = off. */
-  discardMinutes: z.union([z.literal(0), z.literal(5), z.literal(15), z.literal(30), z.literal(60)]).default(0),
+  discardMinutes: z.union([z.literal(0), z.literal(1), z.literal(5), z.literal(15), z.literal(30), z.literal(60)]).default(0),
 }).strict();
 export const candidateSchema = z.object({ tabUid: id, dueAt: z.number().nonnegative(), detectedAt: z.number().nonnegative() }).strict();
 export const stateSchema = z.object({

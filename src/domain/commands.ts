@@ -47,6 +47,7 @@ export const commandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('import'), json: z.string().max(4_000_000) }).strict(),
   z.object({ type: z.literal('relink'), oldId: id, liveId: id }).strict(),
   z.object({ type: z.literal('forget'), id }).strict(),
+  z.object({ type: z.literal('discard-space'), spaceId: id }).strict(),
   z.object({ type: z.literal('reset'), confirmed: z.literal(true) }).strict(),
 ]);
 export type Command = z.infer<typeof commandSchema>;

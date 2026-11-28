@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { initialState, type Snapshot } from '../src/domain/model';
 import { reconcile } from '../src/services/tabs';
-import { discardTargets, DISCARD_BATCH } from '../src/services/discard';
+import { discardTargets, DISCARD_BATCH, spaceDiscardTargets } from '../src/services/discard';
 import { Controller } from '../src/services/controller';
 import { Repository } from '../src/storage/repository';
 import { FakeBrowser, MemoryStore, tab } from './helpers';
 
 const minute = 60_000;
 /** Tabs 1-8 moved to a second Space and last used an hour ago; tab 9 stays in the current Space. */
-function setup(discardMinutes: 0 | 5 | 15 | 30 | 60 = 15) {
+function setup(discardMinutes: 0 | 1 | 5 | 15 | 30 | 60 = 15) {
   const s = initialState(); s.settings.discardMinutes = discardMinutes;
   const live = Array.from({ length: 9 }, (_, i) => tab(i + 1, { url: `https://example.org/${i + 1}` }));
   reconcile(s, live, crypto.randomUUID(), Date.now() - 60 * minute);
@@ -52,5 +52,29 @@ describe('Freeing memory of other Spaces', () => {
     const snap = await new Controller(new Repository(store), browser, s.tabs[0].sessionEpoch!).sync() as Snapshot;
     expect(browser.discarded.sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
     expect(browser.removed).toEqual([]); expect(snap.live.find(t => t.id === 9)!.discarded).toBe(false);
+  });
+  it('offers one minute', () => {
+    const { s, live } = setup(1);
+    expect(discardTargets(s, live, Date.now())).toHaveLength(8);
+  });
+  it('the minute alarm discards without writing state, and does nothing while off', async () => {
+    const { s, live } = setup(0);
+    const browser = new FakeBrowser(); browser.tabs = live;
+    const store = new MemoryStore(); const repo = new Repository(store); await repo.save(s);
+    const controller = new Controller(repo, browser, s.tabs[0].sessionEpoch!);
+    await controller.discardIdle(); expect(browser.discarded).toEqual([]);
+    const current = await repo.read(); current.settings.discardMinutes = 5; await repo.save(current); const saved = JSON.stringify(await repo.read());
+    await controller.discardIdle();
+    expect(browser.discarded).toHaveLength(8); expect(JSON.stringify(await repo.read())).toBe(saved);
+  });
+  it('"sleep this Space" works at once even when the setting is off, and still skips what is in use', async () => {
+    const { s, live, work, home } = setup(0);
+    Object.assign(live[0], { active: true }); s.tabs[1].protected = true;
+    expect(spaceDiscardTargets(s, live, work)).toEqual([3, 4, 5, 6, 7, 8]);
+    expect(spaceDiscardTargets(s, live, home)).toEqual([9]);
+    const browser = new FakeBrowser(); browser.tabs = live;
+    const store = new MemoryStore(); await new Repository(store).save(s);
+    await new Controller(new Repository(store), browser, s.tabs[0].sessionEpoch!).execute({ type: 'discard-space', spaceId: work });
+    expect(browser.discarded).toEqual([3, 4, 5, 6, 7, 8]); expect(browser.removed).toEqual([]);
   });
 });

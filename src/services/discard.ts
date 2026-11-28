@@ -1,7 +1,7 @@
 import type { BrowserTab, State } from '../domain/model';
 import { isSplit } from './tabs';
 
-/** Upper bound per sync, so one alarm run stays short. */
+/** Upper bound per automatic run, so one alarm run stays short. */
 export const DISCARD_BATCH = 20;
 
 /**
@@ -13,15 +13,22 @@ export const DISCARD_BATCH = 20;
 export function discardTargets(s: State, live: BrowserTab[], now: number): number[] {
   const minutes = s.settings.discardMinutes;
   if (!minutes) return [];
+  return pick(s, live, t => t.spaceId !== s.currentSpaceId && now - (s.activity.find(a => a.tabUid === t.id)?.lastActiveAt ?? now) >= minutes * 60_000, DISCARD_BATCH);
+}
+
+/** "Sleep this Space now" from the menu: every tab of the Space at once, regardless of the setting or idle time. */
+export function spaceDiscardTargets(s: State, live: BrowserTab[], spaceId: string): number[] {
+  return pick(s, live, t => t.spaceId === spaceId, Infinity);
+}
+
+function pick(s: State, live: BrowserTab[], wanted: (t: State['tabs'][number]) => boolean, limit: number): number[] {
   const out: number[] = [];
   for (const tab of live) {
     if (tab.active || tab.discarded || tab.pinned || tab.audible || tab.incognito || tab.status !== 'complete' || isSplit(tab)) continue;
     const t = s.tabs.find(x => x.tabId === tab.id);
-    if (!t || t.spaceId === s.currentSpaceId || t.protected || s.favorites.some(f => f.tabUid === t.id)) continue;
-    const last = s.activity.find(a => a.tabUid === t.id)?.lastActiveAt ?? now;
-    if (now - last < minutes * 60_000) continue;
+    if (!t || t.protected || s.favorites.some(f => f.tabUid === t.id) || !wanted(t)) continue;
     out.push(tab.id);
-    if (out.length >= DISCARD_BATCH) break;
+    if (out.length >= limit) break;
   }
   return out;
 }

@@ -73,6 +73,7 @@ export async function prepare(): Promise<string> {
   if (typeof epoch !== 'string') { epoch = crypto.randomUUID(); await chrome.storage.session.set({ epoch }); }
   await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
   if (!await chrome.alarms.get('archive-review')) await chrome.alarms.create('archive-review', { periodInMinutes: 5 });
+  if (!await chrome.alarms.get('discard-check')) await chrome.alarms.create('discard-check', { periodInMinutes: 1 });
   return epoch as string;
 }
 export function validSender(sender: chrome.runtime.MessageSender): boolean {
@@ -87,6 +88,7 @@ export function registerHandlers(handlers: {
   removed(tabId: number, isWindowClosing: boolean): void;
   active(tabId: number): void;
   created(): void;
+  discardIdle(): void;
 }): void {
   chrome.runtime.onMessage.addListener((input, sender, respond) => {
     if (!validSender(sender)) { respond({ ok: false, error: '送信元を確認できません' }); return false; }
@@ -95,7 +97,7 @@ export function registerHandlers(handlers: {
   });
   chrome.runtime.onInstalled.addListener(handlers.sync);
   chrome.runtime.onStartup.addListener(handlers.sync);
-  chrome.alarms.onAlarm.addListener(a => { if (a.name === 'archive-review') handlers.sync(); });
+  chrome.alarms.onAlarm.addListener(a => { if (a.name === 'archive-review') handlers.sync(); if (a.name === 'discard-check') handlers.discardIdle(); });
   chrome.tabs.onCreated.addListener(handlers.created);
   chrome.tabs.onRemoved.addListener((tabId, info) => handlers.removed(tabId, info.isWindowClosing));
   chrome.tabs.onUpdated.addListener((_id, info) => {

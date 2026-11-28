@@ -8,7 +8,7 @@ import { binding, forgetClosed, isSplit, pruneDetached, reconcile, relink, type 
 import { archiveManually, prune, reviewCandidates, snoozeCandidates, ArchiveProtectionError } from './archive';
 import { arrange, followTabStrip, releaseAll, type TabGroupsApi } from './groups';
 import { applyArcImport } from '../domain/arc';
-import { discardTargets } from './discard';
+import { discardTargets, spaceDiscardTargets } from './discard';
 /** Commands after which the focused window should land on a tab of the current Space. */
 const FOCUS = new Set<Command['type']>(['switch', 'step', 'space-save', 'space-delete']);
 /** Upper bound of unattended closes per sync, keeping one alarm run short. */
@@ -173,6 +173,12 @@ export class Controller {
         }
         case 'import': importData(s, c.json); redact(s); break;
         case 'relink': relink(s, c.oldId, c.liveId); break;
+        case 'discard-space': {
+          if (!this.browser.discard) throw new Error('この環境はタブの休止に対応していません');
+          if (!s.spaces.some(x => x.id === c.spaceId)) throw new Error('Spaceが見つかりません');
+          for (const id of spaceDiscardTargets(s, await this.browser.list(), c.spaceId)) await this.browser.discard(id).catch(() => undefined);
+          break;
+        }
       }
       if (c.type === 'get') await this.autoArchive(s);
       if (c.type === 'get' && this.browser.discard) for (const id of discardTargets(s, await this.browser.list(), Date.now())) await this.browser.discard(id).catch(() => undefined);
@@ -206,6 +212,14 @@ export class Controller {
     }
   }
   sync(): Promise<Snapshot | string> { return this.execute({ type: 'get' }); }
+  /** Minute alarm for short discard delays: reads state but never writes, so it stays cheap when the setting is off. */
+  discardIdle(): Promise<void> {
+    return this.serialize(async () => {
+      const s = await this.repo.read();
+      if (!s.settings.discardMinutes || !this.browser.discard) return;
+      for (const id of discardTargets(s, await this.browser.list(), Date.now())) await this.browser.discard(id).catch(() => undefined);
+    });
+  }
   /** Synchronous so the id is recorded before any later queued sync lists tabs. */
   removed(tabId: number, isWindowClosing: boolean): void {
     if (!isWindowClosing) this.closed.add(tabId);

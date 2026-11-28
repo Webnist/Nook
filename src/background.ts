@@ -22,5 +22,6 @@ registerHandlers({
   replaced: (a, r) => { void controller().then(c => c.replaced(a, r)).then(sync).catch(report); },
   active: soon,
   created: soon,
+  discardIdle: () => { void controller().then(c => c.discardIdle()).catch(report); },
 });
 sync();
