@@ -407,14 +407,16 @@ export function App() {
       <ul className="favorite-grid">{s.favorites.map(f => {
         const bound = open.find(t => t.id === f.tabUid);
         const active = bound !== undefined && live.some(x => x.id === bound.tabId && x.active);
+        const drift = bound !== undefined && wandered(f.url, bound.url);
         const items = (): MenuEntry[] => [
           { label: bound ? 'タブを表示' : '開く', onSelect: exec({ type: 'open-favorite', id: f.id }) },
+          ...(drift ? [{ label: 'お気に入りのURLに戻る', onSelect: exec({ type: 'favorite-reset', id: f.id }) }, { label: '今のページでお気に入りを更新', onSelect: exec({ type: 'favorite-update', id: f.id }) }] : []),
           SEP, ...orderItems('favorites', f.id, ['左へ移動', '右へ移動']), SEP,
           { label: 'URLをコピー', onSelect: () => copy(f.url) },
           { label: 'お気に入りから外す', danger: true, onSelect: exec({ type: 'unfavorite', id: f.id }) },
         ];
         const tileZone = zone({ accepts: d => d.kind === 'favorites' && d.id !== f.id, target: f.id, horizontal: true, act: (d, after) => ({ type: 'position', kind: 'favorites', id: d.id, targetId: f.id, after }) });
-        return <li key={f.id}><button className={`favorite ${bound ? 'is-open' : ''} ${active ? 'is-active' : ''}${hintClass(f.id)}`} {...drag('favorites', f.id)} {...tileZone} title={`${f.title}\n右クリックで操作`} aria-label={`${f.title}（お気に入り）を開く`} disabled={busy} onClick={exec({ type: 'open-favorite', id: f.id })} onContextMenu={openMenu(f.title, items, () => [f.url])}><img src={favicon(f.url)} alt="" width="20" height="20" /></button></li>;
+        return <li key={f.id}><button className={`favorite ${bound ? 'is-open' : ''} ${active ? 'is-active' : ''}${hintClass(f.id)}`} {...drag('favorites', f.id)} {...tileZone} title={`${f.title}${drift ? '\n別のページに移動中（右クリックで戻す・更新）' : '\n右クリックで操作'}`} aria-label={`${f.title}（お気に入り${drift ? '・別のページに移動中' : ''}）を開く`} disabled={busy} onClick={exec({ type: 'open-favorite', id: f.id })} onContextMenu={openMenu(f.title, items, () => [`お気に入り: ${f.url}`, ...(drift ? [`現在: ${bound.url}`] : [])])}><img src={favicon(f.url)} alt="" width="20" height="20" />{drift && <span className="favorite-drift" aria-hidden="true">↗</span>}</button></li>;
       })}</ul>
     </section>}
     {snapshot.warning && <p className="warning" role="status">{snapshot.warning}</p>}

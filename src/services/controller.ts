@@ -106,25 +106,10 @@ export class Controller {
           notice = `${r.spaces}件のSpace、${r.folders}件のフォルダ、${r.pins}件の固定、${r.favorites}件のお気に入りを追加しました。`;
           break;
         }
-        case 'pin-reset': {
-          const pin = requireItem(s.pins, c.id);
-          if (!storableUrl(pin.url, s.settings)) throw new Error('このURLは保存対象外です');
-          const connected = s.tabs.find(t => t.id === pin.tabUid && t.tabId !== undefined);
-          if (connected?.tabId === undefined) throw new Error('固定したタブは開いていません。クリックで開いてください');
-          await this.browser.navigate(connected.tabId, pin.url);
-          await this.browser.activate(connected.tabId);
-          connected.url = pin.url;
-          break;
-        }
-        case 'pin-update': {
-          const pin = requireItem(s.pins, c.id);
-          const connected = s.tabs.find(t => t.id === pin.tabUid && t.tabId !== undefined);
-          if (!connected) throw new Error('固定したタブは開いていません');
-          if (!storableUrl(connected.url, s.settings)) throw new Error('今のページのURLは保存対象外です');
-          Object.assign(pin, { url: connected.url, title: connected.title });
-          notice = `固定を「${connected.title}」に更新しました。`;
-          break;
-        }
+        case 'pin-reset': await this.returnHome(s, requireItem(s.pins, c.id), '固定'); break;
+        case 'pin-update': notice = this.repoint(s, requireItem(s.pins, c.id), '固定'); break;
+        case 'favorite-reset': await this.returnHome(s, requireItem(s.favorites, c.id), 'お気に入り'); break;
+        case 'favorite-update': notice = this.repoint(s, requireItem(s.favorites, c.id), 'お気に入り'); break;
         case 'open-pin': {
           const pin = requireItem(s.pins, c.id);
           if (!storableUrl(pin.url, s.settings)) throw new Error('このURLは保存対象外です');
@@ -258,6 +243,25 @@ export class Controller {
     return ids;
   }
   /** Chrome Split View for two open tab records; the second joins the first one's Space. */
+  /** Send a pin's or favorite's tab back to the URL it was saved with. */
+  private async returnHome(s: State, item: { url: string; tabUid?: string }, what: string) {
+    if (!storableUrl(item.url, s.settings)) throw new Error('このURLは保存対象外です');
+    const connected = s.tabs.find(t => t.id === item.tabUid && t.tabId !== undefined);
+    if (connected?.tabId === undefined) throw new Error(`${what}のタブは開いていません。クリックで開いてください`);
+    await this.browser.navigate(connected.tabId, item.url);
+    await this.browser.activate(connected.tabId);
+    connected.url = item.url;
+  }
+
+  /** Save the page a pin's or favorite's tab has moved to as its new URL. */
+  private repoint(s: State, item: { url: string; title: string; tabUid?: string }, what: string) {
+    const connected = s.tabs.find(t => t.id === item.tabUid && t.tabId !== undefined);
+    if (!connected) throw new Error(`${what}のタブは開いていません`);
+    if (!storableUrl(connected.url, s.settings)) throw new Error('今のページのURLは保存対象外です');
+    Object.assign(item, { url: connected.url, title: connected.title });
+    return `${what}を「${connected.title}」に更新しました。`;
+  }
+
   private async splitPair(s: State, a: Assignment & { tabId: number }, b: Assignment & { tabId: number }): Promise<string> {
     if (!this.browser.split) throw new Error('この環境は分割ビューに対応していません');
     if (a.id === b.id) throw new Error('別のタブを選んでください');

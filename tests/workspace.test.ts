@@ -179,3 +179,34 @@ describe('Pinned tabs return to their pinned URL', () => {
     expect(browser.navigated).toEqual([]);
   });
 });
+
+describe('Favorites return to their saved URL', () => {
+  it('notices a wandered favorite, sends it back, or updates it to the current page', async () => {
+    const browser = new FakeBrowser(); browser.tabs = [tab(1, { url: 'https://example.org/inbox', title: '受信箱' })];
+    const c = new Controller(new Repository(new MemoryStore()), browser, crypto.randomUUID());
+    const first = await c.execute({ type: 'get' }) as Snapshot;
+    let snap = await c.execute({ type: 'favorite', id: first.state.tabs[0].id }) as Snapshot;
+    const fav = snap.state.favorites[0];
+    Object.assign(browser.tabs[0], { url: 'https://example.org/mail/42', title: 'メール' });
+    snap = await c.sync() as Snapshot;
+    expect(wandered(fav.url, snap.state.tabs[0].url)).toBe(true);
+    snap = await c.execute({ type: 'favorite-reset', id: fav.id }) as Snapshot;
+    expect(browser.navigated).toEqual([[1, 'https://example.org/inbox']]);
+    expect(wandered(fav.url, snap.state.tabs[0].url)).toBe(false);
+    Object.assign(browser.tabs[0], { url: 'https://example.org/archive', title: 'アーカイブ' });
+    await c.sync();
+    snap = await c.execute({ type: 'favorite-update', id: fav.id }) as Snapshot;
+    expect(snap.state.favorites[0]).toMatchObject({ url: 'https://example.org/archive', title: 'アーカイブ' });
+    expect(browser.removed).toEqual([]); expect(browser.created).toEqual([]);
+  });
+  it('refuses when the favorite is not open', async () => {
+    const browser = new FakeBrowser(); browser.tabs = [tab(1, { url: 'https://example.org/inbox', title: '受信箱' })];
+    const c = new Controller(new Repository(new MemoryStore()), browser, crypto.randomUUID());
+    const first = await c.execute({ type: 'get' }) as Snapshot;
+    const fav = (await c.execute({ type: 'favorite', id: first.state.tabs[0].id }) as Snapshot).state.favorites[0];
+    browser.tabs = []; await c.sync();
+    await expect(c.execute({ type: 'favorite-reset', id: fav.id })).rejects.toThrow('お気に入りのタブは開いていません');
+    await expect(c.execute({ type: 'favorite-update', id: fav.id })).rejects.toThrow('お気に入りのタブは開いていません');
+    expect(browser.navigated).toEqual([]);
+  });
+});
