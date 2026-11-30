@@ -250,7 +250,10 @@ export function App() {
     const choices = (sid: string): MenuEntry[] => [...open.filter(x => x.spaceId === sid && x.id !== self.id && !favoriteIds.has(x.id)).flatMap(x => {
       const other = live.find(y => y.id === x.tabId);
       return other && !isSplit(other) && other.pinned === pinned ? [{ label: x.title || x.url || '（無題）', onSelect: exec(split({ kind: 'tabs', id: x.id })) }] : [];
-    }), ...(pinned ? [] : s.pins.filter(p => p.spaceId === sid && p.id !== self.id && !openIds.has(p.tabUid ?? '')).map(p => ({ label: `${p.title || p.url}（閉じた固定）`, onSelect: exec(split({ kind: 'pins', id: p.id })) })))].slice(0, 60);
+    }), ...(pinned ? [] : [
+      ...s.pins.filter(p => p.spaceId === sid && p.id !== self.id && !openIds.has(p.tabUid ?? '')).map(p => ({ label: `${p.title || p.url}（閉じた固定）`, onSelect: exec(split({ kind: 'pins', id: p.id })) })),
+      ...parked.filter(x => x.spaceId === sid && x.id !== self.id).map(x => ({ label: `${x.title || x.url}（閉じたタブ）`, onSelect: exec(split({ kind: 'tabs', id: x.id })) })),
+    ])].slice(0, 60);
     const others = s.spaces.filter(x => x.id !== spaceId).map(x => ({ x, items: choices(x.id) })).filter(o => o.items.length);
     const here = choices(spaceId);
     return [...here, ...(here.length && others.length ? [SEP] : []), ...others.map(o => sub(`${o.x.name}（${o.items.length}）`, o.items))];
@@ -295,15 +298,17 @@ export function App() {
   };
   const parkedRow = (t: Assignment) => {
     const reopen = exec({ type: 'open-parked', id: t.id });
+    const ref: ItemRef = { kind: 'tabs', id: t.id };
     const items = (): MenuEntry[] => [
       { label: '開く', onSelect: reopen },
+      ...(splitSupported ? [sub('分割ビューで並べる', pairable(ref, t.spaceId, false))] : []),
       { label: 'URLをコピー', disabled: !t.url, onSelect: () => copy(t.url) },
       SEP,
       { label: '記録を削除', danger: true, onSelect: exec({ type: 'forget', id: t.id }) },
     ];
     const showMenu = openMenu(t.title, items, () => ['閉じたSpaceのタブ · クリックで開き直す', t.url]);
-    return <li key={t.id} className="tab-card row is-closed" onContextMenu={showMenu} title={`${t.title}\n${t.url}`}>
-      <button className="tab-main" disabled={busy} onClick={reopen}>{icon(t.url)}<span className="row-title">{t.title}</span><span className="sr-only"> · 閉じています（クリックで開く）</span></button>
+    return <li key={t.id} className={`tab-card row is-closed${picked(ref) ? ' is-picked' : ''}`} onContextMenu={showMenu} title={`${t.title}\n${t.url}`}>
+      <button className="tab-main" disabled={busy} aria-pressed={picked(ref) || undefined} onClick={e => { if (!pick(ref)(e)) reopen(); }}>{icon(t.url)}<span className="row-title">{t.title}</span><span className="sr-only"> · 閉じています（クリックで開く）</span></button>
       <button className="row-tool" aria-label={`${t.title}の操作`} title="操作" onClick={showMenu}><Icon name="more" /></button>
     </li>;
   };

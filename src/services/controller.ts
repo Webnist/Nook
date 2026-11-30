@@ -274,9 +274,16 @@ export class Controller {
     await this.browser.split(first.id, second.id);
     return `「${a.title}」と「${b.title}」を分割ビューにしました。`;
   }
-  /** The open tab of a panel row. A closed pin is opened first (in `windowId` when given), like open-pin. */
+  /** The open tab of a panel row. A closed pin or a parked tab is opened first (in `windowId` when given). */
   private async pairTab(s: State, ref: ItemRef, windowId?: number): Promise<Assignment & { tabId: number }> {
-    if (ref.kind === 'tabs') return binding(s, ref.id, this.epoch);
+    if (ref.kind === 'tabs') {
+      const t = requireItem(s.tabs, ref.id);
+      if (t.parkedAt !== undefined) {
+        if (!storableUrl(t.url, s.settings)) throw new Error('このURLは保存対象外です');
+        if (!(await this.reopenParked(s, [t], windowId, false)).length) throw new Error('閉じたタブを開けませんでした');
+      }
+      return binding(s, ref.id, this.epoch);
+    }
     const pin = requireItem(s.pins, ref.id);
     const connected = s.tabs.find(t => t.id === pin.tabUid && t.tabId !== undefined && t.sessionEpoch === this.epoch);
     if (connected) return binding(s, connected.id, this.epoch);

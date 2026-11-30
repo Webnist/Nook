@@ -78,6 +78,21 @@ describe('Chrome Split View', () => {
     await expect(c.execute({ type: 'split-items', items: [{ kind: 'tabs', id: uid(1) }, { kind: 'tabs', id: uid(1) }] })).rejects.toThrow('別のタブ');
     expect(commandSchema.safeParse({ type: 'split-items', items: [{ kind: 'tabs', id: uid(1) }] }).success).toBe(false);
   });
+  it('reopens a tab of a closed Space and pairs it, moving it into the picked tab\'s Space', async () => {
+    const browser = new SplitBrowser(); const { c, snap: first, uid } = await setup(browser);
+    const home = first.state.currentSpaceId;
+    const work = (await c.execute({ type: 'space-save', name: '仕事', icon: '◎', color: 'purple', archiveHours: null }) as Snapshot).state.currentSpaceId;
+    await c.execute({ type: 'move', kind: 'tabs', id: uid(1), spaceId: work });
+    const closedId = uid(2);
+    await c.execute({ type: 'close-space', spaceId: home, confirmed: true });
+    expect(browser.removed).toEqual([2]);
+    const snap = await c.execute({ type: 'split-items', items: [{ kind: 'tabs', id: uid(1) }, { kind: 'tabs', id: closedId }] }) as Snapshot;
+    expect(browser.created).toEqual(['https://example.org/b']);
+    const opened = browser.tabs.at(-1)!.id;
+    expect(browser.splits).toEqual([[1, opened]]);
+    const back = snap.state.tabs.find(t => t.id === closedId)!;
+    expect(back).toMatchObject({ tabId: opened, spaceId: work }); expect(back.parkedAt).toBeUndefined();
+  });
   it('refuses favorites, mixed pinned state, the same tab and unsupported browsers', async () => {
     const browser = new SplitBrowser(); const { c, uid } = await setup(browser);
     await expect(c.execute({ type: 'split', id: uid(1), withId: uid(1) })).rejects.toThrow('別のタブ');
